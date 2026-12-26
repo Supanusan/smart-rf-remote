@@ -89,6 +89,7 @@ void publishTestSignal() {
   latestSignalJson += String(millis());
   latestSignalJson += "\",";
   latestSignalJson += "\"name\":\"ESP32 Test Signal\",";
+  latestSignalJson += "\"remoteName\":\"Remote\",";
   latestSignalJson += "\"source\":\"simulated_test\",";
   latestSignalJson += "\"protocol\":\"TEST_ONLY\",";
   latestSignalJson += "\"frequencyHz\":null,";
