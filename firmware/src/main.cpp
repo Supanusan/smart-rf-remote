@@ -17,7 +17,7 @@ uint32_t buttonPressedAt = 0;
 void sendStatus() {
   String json = "{";
   json += "\"device\":\"Smart RF Remote\",";
-  json += "\"firmwareVersion\":\"0.1.0\",";
+  json += "\"firmwareVersion\":\"0.1.1\",";
   json += "\"setupApActive\":";
   json += setupApActive ? "true" : "false";
   json += ",\"ip\":";
@@ -32,11 +32,14 @@ void startSetupAccessPoint() {
 
   if (!WiFi.softAP(WIFI_AP_SSID, WIFI_AP_PASSWORD)) {
     Serial.println("[WiFi] Failed to start setup access point.");
+    digitalWrite(BUILTIN_LED_PIN, LOW);
     WiFi.mode(WIFI_OFF);
     return;
   }
 
   setupApActive = true;
+  digitalWrite(BUILTIN_LED_PIN, HIGH);
+
   server.on("/api/status", HTTP_GET, sendStatus);
   server.onNotFound([]() {
     server.send(404, "application/json",
@@ -49,6 +52,7 @@ void startSetupAccessPoint() {
   Serial.println(WIFI_AP_SSID);
   Serial.print("[WiFi] IP: ");
   Serial.println(WiFi.softAPIP());
+  Serial.println("[LED] Built-in LED ON (setup Wi-Fi active).");
 }
 
 void stopSetupAccessPoint() {
@@ -56,7 +60,9 @@ void stopSetupAccessPoint() {
   WiFi.softAPdisconnect(true);
   WiFi.mode(WIFI_OFF);
   setupApActive = false;
+  digitalWrite(BUILTIN_LED_PIN, LOW);
   Serial.println("[WiFi] Setup access point stopped.");
+  Serial.println("[LED] Built-in LED OFF (setup Wi-Fi inactive).");
 }
 
 void toggleSetupAccessPoint() {
@@ -101,11 +107,14 @@ void setup() {
   delay(200);
 
   pinMode(CONFIG_BUTTON_PIN, INPUT_PULLUP);
+  pinMode(BUILTIN_LED_PIN, OUTPUT);
+  digitalWrite(BUILTIN_LED_PIN, LOW);
 
   // RF pins are reserved; no RF hardware is initialized in this milestone.
   Serial.println();
-  Serial.println("Smart RF Remote firmware v0.1.0");
+  Serial.println("Smart RF Remote firmware v0.1.1");
   Serial.println("Hold the configuration button for 3 seconds to toggle setup Wi-Fi.");
+  Serial.println("Built-in LED indicates whether setup Wi-Fi is active.");
 }
 
 void loop() {
