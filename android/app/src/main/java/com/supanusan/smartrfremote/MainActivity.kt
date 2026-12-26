@@ -119,7 +119,6 @@ private fun SmartRemoteDashboard() {
     var libraryBusy by remember { mutableStateOf(false) }
     var deleteTarget by remember { mutableStateOf<SignalRecord?>(null) }
     var showingGpio by remember { mutableStateOf(false) }
-    var testBusy by remember { mutableStateOf(false) }
 
     val scope = rememberCoroutineScope()
     val savedCaptureIds by rememberUpdatedState(savedSignals.map { it.captureId }.toSet())
@@ -253,7 +252,7 @@ private fun SmartRemoteDashboard() {
                             }
                             Text(
                                 if (rfHardwareReady) "RF receiver hardware is reported ready."
-                                else "RF receiver hardware is not integrated yet. Real remotes cannot be captured in this firmware build; use Developer test to verify the app workflow.",
+                                else "RF receiver hardware is not integrated yet. For a live software test, send a SIGNAL line to the ESP32 through the PC Serial Monitor.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = if (rfHardwareReady) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
                             )
@@ -358,12 +357,22 @@ private fun SmartRemoteDashboard() {
                                 ) {
                                     Text("3. ADD SIGNAL DETAILS", style = MaterialTheme.typography.titleMedium)
                                     Text(
-                                        "The remote name is filled from the received record. Enter only the signal name and room or location.",
+                                        "Remote name and decoded value are received from the ESP32 and cannot be edited. Enter only the signal name and room or location.",
                                         style = MaterialTheme.typography.bodySmall
                                     )
-                                    Text(
-                                        "Remote name: " + latestSignal!!.deviceName,
-                                        style = MaterialTheme.typography.labelLarge
+                                    OutlinedTextField(
+                                        value = latestSignal!!.deviceName,
+                                        onValueChange = {},
+                                        label = { Text("Remote name") },
+                                        readOnly = true,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                    OutlinedTextField(
+                                        value = latestSignal!!.value,
+                                        onValueChange = {},
+                                        label = { Text("Decoded value") },
+                                        readOnly = true,
+                                        modifier = Modifier.fillMaxWidth()
                                     )
                                     OutlinedTextField(
                                         value = signalName,
@@ -477,34 +486,7 @@ private fun SmartRemoteDashboard() {
                     )
                 }
 
-                item {
-                    Card {
-                        Column(
-                            Modifier.padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Text("Developer test", style = MaterialTheme.typography.titleSmall)
-                            Text(
-                                "Temporary simulated data for checking ESP32-to-app transfer. It is not a real RF capture.",
-                                style = MaterialTheme.typography.bodySmall
-                            )
-                            TextButton(
-                                enabled = wifiApActive && !testBusy,
-                                onClick = {
-                                    scope.launch {
-                                        testBusy = true
-                                        val result = generateTestSignal()
-                                        signalMessage = result.second
-                                        testBusy = false
-                                    }
-                                }
-                            ) {
-                                Text(if (testBusy) "Generating..." else "Generate test signal")
-                            }
-                        }
-                    }
-                    Spacer(Modifier.height(24.dp))
-                }
+                item { Spacer(Modifier.height(24.dp)) }
             }
         }
     }
@@ -825,16 +807,5 @@ private suspend fun deleteSignalFromEsp32(id: String): Pair<Boolean, String> = w
         (code in 200..299) to message
     } catch (error: Exception) {
         false to (error.message ?: "Could not delete this signal.")
-    }
-}
-
-private suspend fun generateTestSignal(): Pair<String?, String> = withContext(Dispatchers.IO) {
-    try {
-        val (code, body) = performEsp32Request("/api/test/signal", "POST", "{}")
-        val message = JSONObject(body).optString("message", "ESP32 returned HTTP " + code + ".")
-        if (code in 200..299) null to (message + " The app will pick it up automatically.")
-        else null to message
-    } catch (error: Exception) {
-        null to (error.message ?: "Could not generate test data.")
     }
 }
