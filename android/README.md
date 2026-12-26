@@ -42,7 +42,7 @@ The app's LED state is read from the ESP32 status endpoint. GPIO2 is the provisi
 | GET | /api/signal/latest | Read the latest signal payload |
 | POST | /api/test/signal | Publish a simulated test payload |
 
-The phone app reads signal data from /api/signal/latest. The current implementation uses HTTP polling on demand: tap **Refresh signal** to read the latest payload. This avoids requiring an Android-hosted server or a separate push connection.
+The phone app reads signal data from /api/signal/latest. While the app is connected to the ESP32 access point, it polls for a new signal payload every 1.5 seconds. You can also tap **Refresh signal** to request it immediately. This uses HTTP polling rather than a true server push connection.
 
 ## Test ESP32-to-app data transfer
 
@@ -52,7 +52,7 @@ The phone app reads signal data from /api/signal/latest. The current implementat
 4. Open the app and tap **Refresh status**. Confirm Wi-Fi AP and built-in LED both show ON.
 5. Tap **Generate test data**. The app asks the ESP32 to publish a simulated sample, then reads it from /api/signal/latest.
 6. Confirm the app displays the sample name, source, protocol, value and raw timing list.
-7. Another test path: open the ESP32 Serial Monitor at 115200 baud, enter t, then tap **Refresh signal** in the app. The ESP32 publishes the test payload and the app retrieves it.
+7. Another test path: open the ESP32 Serial Monitor at 115200 baud and enter t. The ESP32 publishes the test payload; while the app is connected, it should appear automatically within about 1.5 seconds. You can also tap **Refresh signal**.
 8. Tap **Turn Wi-Fi OFF**. The access point should stop and the built-in LED should turn OFF. Alternatively, hold the physical button for 3 seconds to toggle Wi-Fi off.
 
 The test payload is explicitly marked simulated_test / TEST_ONLY. It is not a real RF capture and does not prove that an external remote was received or transmitted.
