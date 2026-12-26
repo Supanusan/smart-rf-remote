@@ -35,6 +35,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -46,6 +47,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -162,6 +164,19 @@ private fun SmartRemoteDashboard() {
     var showEditor by remember { mutableStateOf(false) }
     var deleteTarget by remember { mutableStateOf<RemoteDevice?>(null) }
     val scope = rememberCoroutineScope()
+
+    // Poll for new ESP32 signal data while the app is connected to its setup access point.
+    LaunchedEffect(wifiApActive) {
+        while (wifiApActive) {
+            val result = readLatestSignal()
+            val incoming = result.first
+            if (incoming != null && incoming.id != latestSignal?.id) {
+                latestSignal = incoming
+                signalMessage = "New signal data received from the ESP32."
+            }
+            delay(1500)
+        }
+    }
 
     fun persist() = saveDevices(context, devices.toList())
 
