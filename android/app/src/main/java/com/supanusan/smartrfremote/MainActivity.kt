@@ -1,6 +1,7 @@
 package com.supanusan.smartrfremote
 
 import android.os.Bundle
+import android.content.Context
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Arrangement
@@ -23,6 +24,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
@@ -81,9 +84,60 @@ private data class SignalRecord(
     val capturedAtMs: Long
 )
 
+private var appIsTamil by androidx.compose.runtime.mutableStateOf(false)
+
+private val tamilLabels = mapOf(
+    "Smart RF Remote" to "ஸ்மார்ட் RF ரிமோட்",
+    "Signals" to "சிக்னல்கள்",
+    "Hardware pin reference" to "வன்பொருள் பின் விவரம்",
+    "RF signal manager" to "RF சிக்னல் மேலாளர்",
+    "ESP32 CONNECTION" to "ESP32 இணைப்பு",
+    "Not checked" to "சரிபார்க்கப்படவில்லை",
+    "Refresh status" to "நிலையைப் புதுப்பிக்க",
+    "Checking..." to "சரிபார்க்கிறது...",
+    "Turning off..." to "நிறுத்தப்படுகிறது...",
+    "Turn Wi-Fi OFF" to "Wi-Fi-ஐ அணைக்க",
+    "1. LEARN A SIGNAL" to "1. சிக்னலைக் கற்றுக்கொள்ளுங்கள்",
+    "Start learning" to "கற்றலைத் தொடங்கு",
+    "Stop learning" to "கற்றலை நிறுத்து",
+    "Please wait..." to "தயவுசெய்து காத்திருக்கவும்...",
+    "2. RETRIEVE SIGNAL" to "2. சிக்னலைப் பெறுங்கள்",
+    "Retrieving..." to "பெறப்படுகிறது...",
+    "Retrieve Signal" to "சிக்னலைப் பெறு",
+    "2. SIGNAL RECEIVED" to "2. சிக்னல் பெறப்பட்டது",
+    "3. ESP32 SIGNAL LIBRARY" to "3. ESP32 சிக்னல் சேமிப்பு",
+    "Loading..." to "ஏற்றப்படுகிறது...",
+    "Refresh" to "புதுப்பிக்க",
+    "Delete saved signal?" to "சேமித்த சிக்னலை நீக்கவா?",
+    "Delete" to "நீக்கு",
+    "Cancel" to "ரத்து செய்",
+    "Add signal manually" to "சிக்னலை கைமுறையாகச் சேர்க்க",
+    "Save retrieved signal" to "பெற்ற சிக்னலைச் சேமிக்க",
+    "ENTER SIGNAL DATA" to "சிக்னல் தரவை உள்ளிடுங்கள்",
+    "SIGNAL RECEIVED FROM ESP32" to "ESP32-இலிருந்து பெறப்பட்ட சிக்னல்",
+    "Remote name" to "ரிமோட்டின் பெயர்",
+    "Decoded signal value" to "டிகோட் செய்யப்பட்ட சிக்னல் மதிப்பு",
+    "Decoded value" to "டிகோட் செய்யப்பட்ட மதிப்பு",
+    "Protocol" to "புரோட்டோகால்",
+    "Signal name" to "சிக்னலின் பெயர்",
+    "Room / location" to "அறை / இடம்",
+    "Save signal to ESP32" to "சிக்னலை ESP32-இல் சேமிக்க",
+    "Saving to ESP32..." to "ESP32-இல் சேமிக்கப்படுகிறது...",
+    "Classic ESP32-WROOM DevKit reference" to "Classic ESP32-WROOM DevKit விவரம்",
+    "Source: " to "மூலம்: ",
+    "Protocol: " to "புரோட்டோகால்: ",
+    "Bit length: " to "பிட் நீளம்: ",
+    "Frequency: " to "அதிர்வெண்: ",
+    "Raw timings (µs): " to "Raw நேர அளவுகள் (µs): "
+)
+
+@Composable
+private fun tr(english: String): String = if (appIsTamil) tamilLabels[english] ?: english else english
+
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        appIsTamil = getSharedPreferences("smart_rf_settings", Context.MODE_PRIVATE).getBoolean("tamil_language", false)
         setContent {
             MaterialTheme {
                 Surface(
@@ -131,6 +185,7 @@ private fun SmartRemoteDashboard() {
     var showingGpio by remember { mutableStateOf(false) }
 
     val scope = rememberCoroutineScope()
+    val context = androidx.compose.ui.platform.LocalContext.current
     val clipboardManager = LocalClipboardManager.current
 
     LaunchedEffect(wifiApActive) {
@@ -164,7 +219,7 @@ private fun SmartRemoteDashboard() {
             TopAppBar(
                 title = {
                     Column {
-                        Text("Smart RF Remote")
+                        Text(tr("Smart RF Remote"))
                         Text(
                             if (showingGpio) "Hardware pin reference" else "RF signal manager",
                             style = MaterialTheme.typography.labelSmall,
@@ -173,8 +228,24 @@ private fun SmartRemoteDashboard() {
                     }
                 },
                 actions = {
+                    var languageMenuExpanded by remember { mutableStateOf(false) }
+                    TextButton(onClick = { languageMenuExpanded = true }) {
+                        Text(if (appIsTamil) "தமிழ்" else "English")
+                    }
+                    DropdownMenu(expanded = languageMenuExpanded, onDismissRequest = { languageMenuExpanded = false }) {
+                        DropdownMenuItem(text = { Text("English") }, onClick = {
+                            appIsTamil = false
+                            context.getSharedPreferences("smart_rf_settings", Context.MODE_PRIVATE).edit().putBoolean("tamil_language", false).apply()
+                            languageMenuExpanded = false
+                        })
+                        DropdownMenuItem(text = { Text("தமிழ்") }, onClick = {
+                            appIsTamil = true
+                            context.getSharedPreferences("smart_rf_settings", Context.MODE_PRIVATE).edit().putBoolean("tamil_language", true).apply()
+                            languageMenuExpanded = false
+                        })
+                    }
                     TextButton(onClick = { showingGpio = !showingGpio }) {
-                        Text(if (showingGpio) "Signals" else "GPIO")
+                        Text(tr(if (showingGpio) "Signals" else "GPIO"))
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -262,7 +333,7 @@ private fun SmartRemoteDashboard() {
                             Modifier.padding(16.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Text("ESP32 CONNECTION", style = MaterialTheme.typography.labelMedium)
+                            Text(tr("ESP32 CONNECTION"), style = MaterialTheme.typography.labelMedium)
                             Text(deviceStatus, style = MaterialTheme.typography.titleLarge)
                             Text(deviceDetail, style = MaterialTheme.typography.bodySmall)
                             Row(
@@ -337,7 +408,7 @@ private fun SmartRemoteDashboard() {
                             Modifier.padding(16.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Text("1. LEARN A SIGNAL", style = MaterialTheme.typography.titleMedium)
+                            Text(tr("1. LEARN A SIGNAL"), style = MaterialTheme.typography.titleMedium)
                             Text(
                                 if (learningActive) "ESP32 is in learning mode." else "Put the ESP32 into learning mode, then press a button on your existing RF remote.",
                                 style = MaterialTheme.typography.bodyMedium
@@ -370,7 +441,7 @@ private fun SmartRemoteDashboard() {
                                         }
                                     }
                                 ) {
-                                    Text("Stop learning")
+                                    Text(tr("Stop learning"))
                                 }
                             }
                             Text(
@@ -388,7 +459,7 @@ private fun SmartRemoteDashboard() {
                             Modifier.padding(16.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Text("2. RETRIEVE SIGNAL", style = MaterialTheme.typography.titleMedium)
+                            Text(tr("2. RETRIEVE SIGNAL"), style = MaterialTheme.typography.titleMedium)
                             Text(
                                 "Retrieval is available only while learning mode is active. Start learning, capture a signal, then retrieve it. Stop learning to disable retrieval.",
                                 style = MaterialTheme.typography.bodySmall,
@@ -431,7 +502,7 @@ private fun SmartRemoteDashboard() {
                                 Modifier.padding(16.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Text("2. SIGNAL RECEIVED", style = MaterialTheme.typography.titleMedium)
+                                Text(tr("2. SIGNAL RECEIVED"), style = MaterialTheme.typography.titleMedium)
                                 Text(signalMessage, style = MaterialTheme.typography.bodySmall)
                                 Text(
                                     "Remote name: " + latestSignal!!.deviceName,
@@ -469,7 +540,7 @@ private fun SmartRemoteDashboard() {
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Column {
-                            Text("3. ESP32 SIGNAL LIBRARY", style = MaterialTheme.typography.titleMedium)
+                            Text(tr("3. ESP32 SIGNAL LIBRARY"), style = MaterialTheme.typography.titleMedium)
                             Text(
                                 savedSignals.size.toString() + " saved signal(s)",
                                 style = MaterialTheme.typography.bodySmall,
@@ -522,7 +593,7 @@ private fun SmartRemoteDashboard() {
     deleteTarget?.let { target ->
         AlertDialog(
             onDismissRequest = { deleteTarget = null },
-            title = { Text("Delete saved signal?") },
+            title = { Text(tr("Delete saved signal?")) },
             text = {
                 Text("Delete " + target.name + " from the ESP32 signal library?")
             },
@@ -538,10 +609,10 @@ private fun SmartRemoteDashboard() {
                             deleteTarget = null
                         }
                     }
-                ) { Text("Delete") }
+                ) { Text(tr("Delete")) }
             },
             dismissButton = {
-                TextButton(onClick = { deleteTarget = null }) { Text("Cancel") }
+                TextButton(onClick = { deleteTarget = null }) { Text(tr("Cancel")) }
             }
         )
     }
@@ -596,7 +667,7 @@ private fun AddSignalPage(
                         OutlinedTextField(
                             value = remoteName,
                             onValueChange = onRemoteNameChange,
-                            label = { Text("Remote name") },
+                            label = { Text(tr("Remote name")) },
                             placeholder = { Text("e.g. Living room remote") },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth()
@@ -604,7 +675,7 @@ private fun AddSignalPage(
                         OutlinedTextField(
                             value = decodedValue,
                             onValueChange = onDecodedValueChange,
-                            label = { Text("Decoded signal value") },
+                            label = { Text(tr("Decoded signal value")) },
                             placeholder = { Text("e.g. 0xA1B2C3") },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth()
@@ -612,7 +683,7 @@ private fun AddSignalPage(
                         OutlinedTextField(
                             value = protocol,
                             onValueChange = onProtocolChange,
-                            label = { Text("Protocol") },
+                            label = { Text(tr("Protocol")) },
                             placeholder = { Text("e.g. EV1527") },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth()
@@ -621,7 +692,7 @@ private fun AddSignalPage(
                         OutlinedTextField(
                             value = capturedSignal.deviceName,
                             onValueChange = {},
-                            label = { Text("Remote name") },
+                            label = { Text(tr("Remote name")) },
                             readOnly = true,
                             modifier = Modifier.fillMaxWidth()
                         )
@@ -632,7 +703,7 @@ private fun AddSignalPage(
                             OutlinedTextField(
                                 value = capturedSignal.value,
                                 onValueChange = {},
-                                label = { Text("Decoded value") },
+                                label = { Text(tr("Decoded value")) },
                                 readOnly = true,
                                 modifier = Modifier.weight(1f)
                             )
@@ -643,7 +714,7 @@ private fun AddSignalPage(
                         OutlinedTextField(
                             value = capturedSignal.protocol,
                             onValueChange = {},
-                            label = { Text("Protocol") },
+                            label = { Text(tr("Protocol")) },
                             readOnly = true,
                             modifier = Modifier.fillMaxWidth()
                         )
@@ -651,7 +722,7 @@ private fun AddSignalPage(
                     OutlinedTextField(
                         value = signalName,
                         onValueChange = onSignalNameChange,
-                        label = { Text("Signal name") },
+                        label = { Text(tr("Signal name")) },
                         placeholder = { Text("Power, Speed 1, Light...") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
@@ -659,7 +730,7 @@ private fun AddSignalPage(
                     OutlinedTextField(
                         value = roomName,
                         onValueChange = onRoomNameChange,
-                        label = { Text("Room / location") },
+                        label = { Text(tr("Room / location")) },
                         placeholder = { Text("Bedroom") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
@@ -741,7 +812,7 @@ private fun GpioReferenceScreen(modifier: Modifier = Modifier) {
     ) {
         item {
             Spacer(Modifier.height(4.dp))
-            Text("Classic ESP32-WROOM DevKit reference", style = MaterialTheme.typography.titleLarge)
+            Text(tr("Classic ESP32-WROOM DevKit reference"), style = MaterialTheme.typography.titleLarge)
             Text(
                 "Check your exact board's pin labels before wiring. This is a reference, not an automatic hardware detector.",
                 style = MaterialTheme.typography.bodySmall
