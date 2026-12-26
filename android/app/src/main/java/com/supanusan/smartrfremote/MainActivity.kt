@@ -128,7 +128,17 @@ private val tamilLabels = mapOf(
     "Protocol: " to "புரோட்டோகால்: ",
     "Bit length: " to "பிட் நீளம்: ",
     "Frequency: " to "அதிர்வெண்: ",
-    "Raw timings (µs): " to "Raw நேர அளவுகள் (µs): "
+    "Raw timings (µs): " to "Raw நேர அளவுகள் (µs): ",
+    "DECODED VALUE" to "டிகோட் செய்யப்பட்ட மதிப்பு",
+    "e.g. Living room remote" to "உதா: ஹால் ரிமோட்",
+    "e.g. 0xA1B2C3" to "உதா: 0xA1B2C3",
+    "e.g. EV1527" to "உதா: EV1527",
+    "Power, Speed 1, Light..." to "Power, Speed 1, Light...",
+    "Bedroom" to "படுக்கையறை",
+    "Delete " to "நீக்கவும்: ",
+    "Wi-Fi AP: " to "Wi-Fi AP: ",
+    "ON" to "இயக்கத்தில்",
+    "OFF" to "நிறுத்தப்பட்டுள்ளது"
 )
 
 @Composable
@@ -340,7 +350,7 @@ private fun SmartRemoteDashboard() {
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Text("Wi-Fi AP: " + if (wifiApActive) "ON" else "OFF")
+                                Text(tr("Wi-Fi AP: ") + tr(if (wifiApActive) "ON" else "OFF"))
                                 Text(
                                     "Built-in LED: " + if (ledOn) "ON" else "OFF",
                                     color = if (ledOn) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
@@ -514,7 +524,7 @@ private fun SmartRemoteDashboard() {
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     Column(Modifier.weight(1f)) {
-                                        Text("DECODED VALUE", style = MaterialTheme.typography.labelSmall)
+                                        Text(tr("DECODED VALUE"), style = MaterialTheme.typography.labelSmall)
                                         Text(latestSignal!!.value, style = MaterialTheme.typography.titleMedium)
                                     }
                                     IconButton(
@@ -595,7 +605,7 @@ private fun SmartRemoteDashboard() {
             onDismissRequest = { deleteTarget = null },
             title = { Text(tr("Delete saved signal?")) },
             text = {
-                Text("Delete " + target.name + " from the ESP32 signal library?")
+                Text(tr("Delete ") + target.name + " from the ESP32 signal library?")
             },
             confirmButton = {
                 TextButton(
@@ -668,7 +678,7 @@ private fun AddSignalPage(
                             value = remoteName,
                             onValueChange = onRemoteNameChange,
                             label = { Text(tr("Remote name")) },
-                            placeholder = { Text("e.g. Living room remote") },
+                            placeholder = { Text(tr("e.g. Living room remote")) },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth()
                         )
@@ -676,7 +686,7 @@ private fun AddSignalPage(
                             value = decodedValue,
                             onValueChange = onDecodedValueChange,
                             label = { Text(tr("Decoded signal value")) },
-                            placeholder = { Text("e.g. 0xA1B2C3") },
+                            placeholder = { Text(tr("e.g. 0xA1B2C3")) },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth()
                         )
@@ -684,7 +694,7 @@ private fun AddSignalPage(
                             value = protocol,
                             onValueChange = onProtocolChange,
                             label = { Text(tr("Protocol")) },
-                            placeholder = { Text("e.g. EV1527") },
+                            placeholder = { Text(tr("e.g. EV1527")) },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth()
                         )
@@ -723,7 +733,7 @@ private fun AddSignalPage(
                         value = signalName,
                         onValueChange = onSignalNameChange,
                         label = { Text(tr("Signal name")) },
-                        placeholder = { Text("Power, Speed 1, Light...") },
+                        placeholder = { Text(tr("Power, Speed 1, Light...")) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -731,7 +741,7 @@ private fun AddSignalPage(
                         value = roomName,
                         onValueChange = onRoomNameChange,
                         label = { Text(tr("Room / location")) },
-                        placeholder = { Text("Bedroom") },
+                        placeholder = { Text(tr("Bedroom")) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
