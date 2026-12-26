@@ -24,7 +24,7 @@ There is no manual entry of hexadecimal RF values or raw timings in the main wor
 - HTTP endpoints for status, learning control, latest signal, saved signal library, saving/updating a record, and deleting a record.
 - Saved signal records are stored in ESP32 NVS flash using the built-in Preferences library.
 - Maximum of 40 records in this initial NVS-backed implementation.
-- Serial Monitor command t publishes clearly marked simulated test data.
+- PC Serial Monitor accepts structured SIGNAL lines and publishes them to the Android app over Wi-Fi.
 
 ### Implemented in Android app
 
@@ -32,13 +32,14 @@ There is no manual entry of hexadecimal RF values or raw timings in the main wor
 - Start/stop learning controls.
 - Automatic polling for a newly available signal payload while connected.
 - A received-signal preview that does not open the save form automatically.
+- A read-only Remote name field and read-only Decoded value field in the Add New form.
 - An explicit **Add New** button to open the save form.
 - A save form with only signal name and room/location fields; remote name is prefilled from incoming metadata (or defaults to Remote).
 - Save the complete received signal record to ESP32.
 - Retrieve and display the saved ESP32 signal library.
 - Delete a saved signal from ESP32 flash.
 - A secondary GPIO reference screen.
-- Simulated test-data control kept in a developer test section, not as the main learning workflow.
+- PC-to-ESP32 serial input for injecting a test signal payload; the app receives it over Wi-Fi.
 
 ## ESP32 HTTP API
 
@@ -53,7 +54,6 @@ There is no manual entry of hexadecimal RF values or raw timings in the main wor
 | POST | /api/signals | Save a new signal record |
 | PUT | /api/signals | Update an existing signal record |
 | DELETE | /api/signals?id=... | Delete a saved signal record |
-| POST | /api/test/signal | Publish a simulated test payload |
 
 Signal record fields include id, captureId, name, deviceName, room, source, protocol, frequencyHz, bitLength, value, rawTimingsUs and capturedAtMs.
 
@@ -67,14 +67,43 @@ The actual RF receiver modules have not yet been integrated, so the current firm
 2. Hold the physical button for 3 seconds. The access point should start and the built-in LED should turn ON.
 3. Connect the phone to SmartRF-Setup. Keep the phone connected to this network even if Android says it has no internet.
 4. Open the app and tap Refresh status.
-5. Tap Generate test signal in the developer test section, or enter the character t in the ESP32 Serial Monitor at 115200 baud.
-6. The sample signal should appear in the Signal received section.
-7. Wait for the received-signal preview. Tap **Add New** to open the form. Enter a signal name and room/location only; the remote name is prefilled as Remote for the test sample. Tap **Save signal to ESP32**.
+5. On the PC, open the ESP32 Serial Monitor at 115200 baud and set the line ending to Newline. Type HELP to see the format, or send the example line below:
+6. The serial-injected sample should appear in the Signal Received section automatically (the app polls the ESP32 over Wi-Fi).
+7. Wait for the received-signal preview. Tap **Add New** to open the form. Remote name and Decoded value are read-only. Enter a signal name and room/location only, then tap **Save signal to ESP32**.
 8. Confirm the record appears in the ESP32 Signal Library.
 9. Restart the ESP32, reconnect the phone and refresh the library. The saved record should still be present.
 10. Delete the test record from the app and confirm it disappears from the library.
 
-The test sample is marked simulated_test / TEST_ONLY. It is not a real 433 MHz capture and does not prove reception or replay of a physical remote.
+The serial input is marked serial_injected. It verifies the PC USB Serial → ESP32 → Wi-Fi → Android data path, but it is not a real 433 MHz capture and does not prove reception or replay of a physical remote.
+
+
+## Send a test signal from the PC Serial Monitor
+
+This replaces the old in-app Generate test signal button. The PC sends a structured line over USB Serial to the ESP32. The Android app does not generate the data; it polls the ESP32 over Wi-Fi and displays each new line as a received signal.
+
+1. Connect the ESP32 to the PC with USB.
+2. Open the project Serial Monitor (PlatformIO or Arduino IDE).
+3. Set baud rate to 115200 and line ending to Newline.
+4. Keep the ESP32 setup Wi-Fi access point ON and connect the phone to SmartRF-Setup.
+5. Type HELP in Serial Monitor and send it to display the command format.
+6. Send a line like this:
+
+    SIGNAL|Generic 433MHz Remote|EV1527|0xA1B2C3|24|433920000|450,1350,450,450,450,1350
+
+Fields, in order:
+- SIGNAL: required command keyword
+- Remote name: shown read-only in the app
+- Protocol: for example, EV1527 (example metadata, not a decoder result)
+- Decoded value: shown read-only in the app
+- Bit length: example 24
+- Frequency in Hz: example 433920000; use 0 if unknown
+- Raw timings: comma-separated positive pulse durations in microseconds
+
+The app checks for new data approximately every 1.2 seconds. When it appears, tap **Add New**. The form displays Remote name and Decoded value as read-only fields. Enter only Signal name and Room / location, then save the record to ESP32 flash.
+
+Do not type the vertical bar character | inside any field because it separates the fields. Keep raw timing values comma-separated. Use the Serial Monitor's Newline setting so the ESP32 knows when the line is complete.
+
+This is a PC-injected software test payload. It imitates the format that a receiver integration will publish; it does not physically receive a remote signal. When the RF receiver is added later, its capture routine should publish the same signal payload shape, so the Android app flow does not need to change.
 
 ## Wi-Fi and built-in LED
 
