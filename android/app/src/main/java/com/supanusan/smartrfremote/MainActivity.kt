@@ -122,6 +122,8 @@ private fun SmartRemoteDashboard() {
 
     val scope = rememberCoroutineScope()
     val savedCaptureIds by rememberUpdatedState(savedSignals.map { it.captureId }.toSet())
+    val currentLatestSignalId by rememberUpdatedState(latestSignal?.id)
+    val isAddSignalFormOpen by rememberUpdatedState(showAddSignalForm)
 
     // Signal delivery is polled while connected. The ESP32 remains the source of truth.
     LaunchedEffect(wifiApActive) {
@@ -136,9 +138,9 @@ private fun SmartRemoteDashboard() {
                 val incoming = fetchLatestSignal().first
                 if (incoming != null &&
                     !savedCaptureIds.contains(incoming.id) &&
-                    !showAddSignalForm
+                    !isAddSignalFormOpen
                 ) {
-                    if (latestSignal?.id != incoming.id) {
+                    if (currentLatestSignalId != incoming.id) {
                         latestSignal = incoming
                         signalName = ""
                         roomName = ""
