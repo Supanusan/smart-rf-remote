@@ -114,7 +114,6 @@ private fun SmartRemoteDashboard() {
 
     var latestSignal by remember { mutableStateOf<SignalRecord?>(null) }
     var retrievingSignal by remember { mutableStateOf(false) }
-    var showAddSignalForm by remember { mutableStateOf(false) }
     var showAddSignalPage by remember { mutableStateOf(false) }
     var manualEntryMode by remember { mutableStateOf(false) }
     var manualRemoteName by remember { mutableStateOf("") }
@@ -146,8 +145,7 @@ private fun SmartRemoteDashboard() {
 
     Scaffold(
         floatingActionButton = {
-            if (!showingGpio) {
-                FloatingActionButton(
+            FloatingActionButton(
                     onClick = {
                         latestSignal = null
                         manualEntryMode = true
@@ -158,9 +156,8 @@ private fun SmartRemoteDashboard() {
                         roomName = ""
                         showAddSignalPage = true
                     }
-                ) {
-                    Icon(Icons.Default.Add, contentDescription = "Add signal manually")
-                }
+            ) {
+                Icon(Icons.Default.Add, contentDescription = "Add signal manually")
             }
         },
         topBar = {
@@ -204,6 +201,11 @@ private fun SmartRemoteDashboard() {
                 roomName = roomName,
                 onRoomNameChange = { roomName = it },
                 saving = savingSignal,
+                onCopyDecodedValue = {
+                    val value = if (manualEntryMode) manualDecodedValue else latestSignal?.value.orEmpty()
+                    clipboardManager.setText(AnnotatedString(value))
+                    signalMessage = "Decoded signal value copied to clipboard."
+                },
                 onBack = { showAddSignalPage = false },
                 onSave = {
                     val captured = if (manualEntryMode) {
@@ -561,6 +563,7 @@ private fun AddSignalPage(
     roomName: String,
     onRoomNameChange: (String) -> Unit,
     saving: Boolean,
+    onCopyDecodedValue: () -> Unit,
     onBack: () -> Unit,
     onSave: () -> Unit
 ) {
@@ -622,13 +625,21 @@ private fun AddSignalPage(
                             readOnly = true,
                             modifier = Modifier.fillMaxWidth()
                         )
-                        OutlinedTextField(
-                            value = capturedSignal.value,
-                            onValueChange = {},
-                            label = { Text("Decoded value") },
-                            readOnly = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedTextField(
+                                value = capturedSignal.value,
+                                onValueChange = {},
+                                label = { Text("Decoded value") },
+                                readOnly = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                            IconButton(onClick = onCopyDecodedValue) {
+                                Icon(Icons.Default.ContentCopy, contentDescription = "Copy decoded signal value")
+                            }
+                        }
                         OutlinedTextField(
                             value = capturedSignal.protocol,
                             onValueChange = {},
