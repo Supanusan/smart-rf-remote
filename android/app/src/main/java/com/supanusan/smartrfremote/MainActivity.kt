@@ -424,6 +424,7 @@ private fun SmartRemoteDashboard() {
                                             val result = stopEsp32Wifi()
                                             if (result.first) {
                                                 wifiApActive = false
+                                                esp32Connected = false
                                                 ledOn = false
                                                 learningActive = false
                                                 deviceStatus = "ESP32 Wi-Fi is OFF"
