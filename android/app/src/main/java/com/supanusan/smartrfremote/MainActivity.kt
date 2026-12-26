@@ -79,6 +79,25 @@ private data class RemoteDevice(
     val signals: List<String> = emptyList()
 )
 
+private data class Esp32Status(
+    val connection: String,
+    val detail: String,
+    val wifiApActive: Boolean,
+    val ledOn: Boolean,
+    val learningActive: Boolean
+)
+
+private data class SignalPreview(
+    val id: String,
+    val name: String,
+    val source: String,
+    val protocol: String,
+    val frequencyHz: Long?,
+    val bitLength: Int,
+    val value: String,
+    val rawTimingsUs: String
+)
+
 private fun loadDevices(context: Context): List<RemoteDevice> {
     val stored = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         .getString(DEVICES_KEY, null) ?: return emptyList()
@@ -130,9 +149,15 @@ private fun SmartRemoteDashboard() {
     var deviceStatus by remember { mutableStateOf("Not checked") }
     var deviceDetail by remember { mutableStateOf("Connect to SmartRF-Setup to check your ESP32.") }
     var checking by remember { mutableStateOf(false) }
+    var wifiApActive by remember { mutableStateOf(false) }
+    var ledOn by remember { mutableStateOf(false) }
+    var wifiBusy by remember { mutableStateOf(false) }
     var learningActive by remember { mutableStateOf(false) }
     var learningBusy by remember { mutableStateOf(false) }
     var learningMessage by remember { mutableStateOf("Connect to the ESP32 to start learning mode.") }
+    var signalBusy by remember { mutableStateOf(false) }
+    var signalMessage by remember { mutableStateOf("No signal data loaded. Use the test button or refresh.") }
+    var latestSignal by remember { mutableStateOf<SignalPreview?>(null) }
     var editorTarget by remember { mutableStateOf<RemoteDevice?>(null) }
     var showEditor by remember { mutableStateOf(false) }
     var deleteTarget by remember { mutableStateOf<RemoteDevice?>(null) }
@@ -183,6 +208,67 @@ private fun SmartRemoteDashboard() {
                             Spacer(Modifier.height(6.dp))
                             Text(deviceStatus, style = MaterialTheme.typography.titleLarge)
                             Text(deviceDetail, style = MaterialTheme.typography.bodyMedium)
+                            Spacer(Modifier.height(8.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    "Wi-Fi AP: " + if (wifiApActive) "ON" else "OFF",
+                                    style = MaterialTheme.typography.labelLarge
+                                )
+                                Text(
+                                    "Built-in LED: " + if (ledOn) "ON" else "OFF",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = if (ledOn) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(
+                                    enabled = !checking && !wifiBusy,
+                                    onClick = {
+                                        scope.launch {
+                                            checking = true
+                                            val result = checkEsp32Status()
+                                            deviceStatus = result.connection
+                                            deviceDetail = result.detail
+                                            wifiApActive = result.wifiApActive
+                                            ledOn = result.ledOn
+                                            learningActive = result.learningActive
+                                            checking = false
+                                        }
+                                    }
+                                ) {
+                                    Text(if (checking) "Checking..." else "Refresh status")
+                                }
+                                FilledTonalButton(
+                                    enabled = wifiApActive && !wifiBusy,
+                                    onClick = {
+                                        scope.launch {
+                                            wifiBusy = true
+                                            val result = stopEsp32Wifi()
+                                            if (result.first) {
+                                                wifiApActive = false
+                                                ledOn = false
+                                                learningActive = false
+                                                deviceStatus = "ESP32 Wi-Fi is OFF"
+                                                deviceDetail = result.second
+                                            } else {
+                                                deviceDetail = result.second
+                                            }
+                                            wifiBusy = false
+                                        }
+                                    }
+                                ) {
+                                    Text(if (wifiBusy) "Turning off..." else "Turn Wi-Fi OFF")
+                                }
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                "To turn Wi-Fi ON again, hold the ESP32 button for 3 seconds. The LED should light while its setup access point is active.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                             Spacer(Modifier.height(10.dp))
                             Button(
                                 enabled = !checking,
@@ -190,9 +276,11 @@ private fun SmartRemoteDashboard() {
                                     scope.launch {
                                         checking = true
                                         val result = checkEsp32Status()
-                                        deviceStatus = result.first
-                                        deviceDetail = result.second
-                                        learningActive = result.third
+                                        deviceStatus = result.connection
+                                        deviceDetail = result.detail
+                                        wifiApActive = result.wifiApActive
+                                        ledOn = result.ledOn
+                                        learningActive = result.learningActive
                                         checking = false
                                     }
                                 }
@@ -260,7 +348,7 @@ private fun SmartRemoteDashboard() {
                             Text(learningMessage, style = MaterialTheme.typography.bodySmall)
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Button(
-                                    enabled = !learningBusy && !learningActive,
+                                    enabled = !learningBusy && !learningActive && wifiApActive,
                                     onClick = {
                                         scope.launch {
                                             learningBusy = true
@@ -274,7 +362,7 @@ private fun SmartRemoteDashboard() {
                                     Text(if (learningBusy && !learningActive) "Please wait..." else "Start learning")
                                 }
                                 FilledTonalButton(
-                                    enabled = !learningBusy && learningActive,
+                                    enabled = !learningBusy && learningActive && wifiApActive,
                                     onClick = {
                                         scope.launch {
                                             learningBusy = true
@@ -290,6 +378,66 @@ private fun SmartRemoteDashboard() {
                             }
                             Text(
                                 "Physical control: hold the ESP32 button for 3 seconds. RF capture is not available yet; the receiver/transmitter modules have not been integrated.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(20.dp))
+                }
+                item {
+                    Card {
+                        Column(
+                            Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text("Signal data from ESP32", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                signalMessage,
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(
+                                    enabled = wifiApActive && !signalBusy,
+                                    onClick = {
+                                        scope.launch {
+                                            signalBusy = true
+                                            val result = generateAndReadTestSignal()
+                                            latestSignal = result.first
+                                            signalMessage = result.second
+                                            signalBusy = false
+                                        }
+                                    }
+                                ) {
+                                    Text(if (signalBusy) "Sending..." else "Generate test data")
+                                }
+                                FilledTonalButton(
+                                    enabled = wifiApActive && !signalBusy,
+                                    onClick = {
+                                        scope.launch {
+                                            signalBusy = true
+                                            val result = readLatestSignal()
+                                            latestSignal = result.first
+                                            signalMessage = result.second
+                                            signalBusy = false
+                                        }
+                                    }
+                                ) {
+                                    Text("Refresh signal")
+                                }
+                            }
+                            latestSignal?.let { signal ->
+                                Text("Name: " + signal.name, style = MaterialTheme.typography.bodyMedium)
+                                Text("Source: " + signal.source, style = MaterialTheme.typography.bodySmall)
+                                Text("Protocol: " + signal.protocol, style = MaterialTheme.typography.bodySmall)
+                                Text("Frequency: " + (signal.frequencyHz?.toString() ?: "Not provided"), style = MaterialTheme.typography.bodySmall)
+                                Text("Bit length: " + signal.bitLength, style = MaterialTheme.typography.bodySmall)
+                                Text("Value: " + signal.value, style = MaterialTheme.typography.bodyMedium)
+                                Text("Raw timings (µs): " + signal.rawTimingsUs, style = MaterialTheme.typography.bodySmall)
+                                Text("ID: " + signal.id, style = MaterialTheme.typography.labelSmall)
+                            }
+                            Text(
+                                "The generated sample is simulated test data, not a real 433 MHz capture. Later the same API will carry data decoded by the RF receiver.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -536,48 +684,79 @@ private fun PinInfo(pin: String, role: String, detail: String) {
     }
 }
 
-private suspend fun checkEsp32Status(): Triple<String, String, Boolean> = withContext(Dispatchers.IO) {
+private fun performEsp32Request(path: String, method: String = "GET"): Pair<Int, String> {
     var connection: HttpURLConnection? = null
     try {
-        connection = (URL("http://192.168.4.1/api/status").openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
+        connection = (URL("http://192.168.4.1" + path).openConnection() as HttpURLConnection).apply {
+            requestMethod = method
             connectTimeout = 4000
             readTimeout = 4000
+            if (method == "POST") {
+                doOutput = true
+            }
         }
-        if (connection.responseCode != HttpURLConnection.HTTP_OK) {
-            return@withContext Triple("Connection failed", "ESP32 returned HTTP " + connection.responseCode + ".", false)
-        }
-        val body = connection.inputStream.bufferedReader().use { it.readText() }
-        val json = JSONObject(body)
-        val active = json.optBoolean("setupApActive", false)
-        val learning = json.optBoolean("learningActive", false)
-        val version = json.optString("firmwareVersion", "unknown")
-        if (active) {
-            Triple("ESP32 connected", "Firmware " + version + " is responding at 192.168.4.1.", learning)
-        } else {
-            Triple("ESP32 reachable", "The setup access point is not reported as active.", learning)
-        }
-    } catch (error: Exception) {
-        Triple("Not connected", error.message ?: "Could not reach the ESP32. Join SmartRF-Setup and try again.", false)
+        val responseCode = connection.responseCode
+        val stream = if (responseCode in 200..299) connection.inputStream else connection.errorStream
+        val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+        return responseCode to body
     } finally {
         connection?.disconnect()
     }
 }
 
+private suspend fun checkEsp32Status(): Esp32Status = withContext(Dispatchers.IO) {
+    try {
+        val (responseCode, body) = performEsp32Request("/api/status")
+        if (responseCode != HttpURLConnection.HTTP_OK) {
+            return@withContext Esp32Status(
+                "Connection failed",
+                "ESP32 returned HTTP " + responseCode + ".",
+                false,
+                false,
+                false
+            )
+        }
+        val json = JSONObject(body)
+        val active = json.optBoolean("wifiApActive", json.optBoolean("setupApActive", false))
+        val led = json.optBoolean("ledOn", active)
+        val learning = json.optBoolean("learningActive", false)
+        val version = json.optString("firmwareVersion", "unknown")
+        Esp32Status(
+            if (active) "ESP32 connected" else "ESP32 reachable",
+            if (active) "Firmware " + version + " is responding at 192.168.4.1."
+            else "The setup Wi-Fi access point is OFF. Hold the ESP32 button for 3 seconds to turn it on.",
+            active,
+            led,
+            learning
+        )
+    } catch (error: Exception) {
+        Esp32Status(
+            "Not connected",
+            error.message ?: "Could not reach the ESP32. Join SmartRF-Setup and try again.",
+            false,
+            false,
+            false
+        )
+    }
+}
+
+private suspend fun stopEsp32Wifi(): Pair<Boolean, String> = withContext(Dispatchers.IO) {
+    try {
+        val (responseCode, body) = performEsp32Request("/api/wifi/stop", "POST")
+        val message = JSONObject(body).optString(
+            "message",
+            "ESP32 returned HTTP " + responseCode + "."
+        )
+        (responseCode in 200..299) to message
+    } catch (error: Exception) {
+        false to (error.message ?: "Could not request Wi-Fi shutdown.")
+    }
+}
 
 private suspend fun setEsp32LearningMode(start: Boolean): Pair<Boolean, String> = withContext(Dispatchers.IO) {
-    var connection: HttpURLConnection? = null
     try {
         val endpoint = if (start) "/api/learning/start" else "/api/learning/stop"
-        connection = (URL("http://192.168.4.1" + endpoint).openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"
-            connectTimeout = 4000
-            readTimeout = 4000
-            doOutput = true
-        }
-        val responseCode = connection.responseCode
-        val stream = if (responseCode in 200..299) connection.inputStream else connection.errorStream
-        val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+        val (responseCode, body) = performEsp32Request(endpoint, "POST")
         val json = JSONObject(body)
         val active = json.optBoolean("learningActive", false)
         val message = json.optString("message", "ESP32 returned HTTP " + responseCode + ".")
@@ -588,7 +767,66 @@ private suspend fun setEsp32LearningMode(start: Boolean): Pair<Boolean, String> 
         }
     } catch (error: Exception) {
         false to (error.message ?: "Could not send the learning-mode request. Check the ESP32 Wi-Fi connection.")
-    } finally {
-        connection?.disconnect()
+    }
+}
+
+private fun parseSignalPreview(body: String): SignalPreview? {
+    val json = JSONObject(body)
+    if (!json.optBoolean("available", false)) return null
+
+    val timings = json.optJSONArray("rawTimingsUs") ?: JSONArray()
+    val timingValues = List(timings.length()) { index -> timings.optLong(index).toString() }
+    val frequency = if (json.isNull("frequencyHz")) null else json.optLong("frequencyHz")
+
+    return SignalPreview(
+        id = json.optString("id", "unknown"),
+        name = json.optString("name", "Unnamed signal"),
+        source = json.optString("source", "unknown"),
+        protocol = json.optString("protocol", "unknown"),
+        frequencyHz = frequency,
+        bitLength = json.optInt("bitLength", 0),
+        value = json.optString("value", "Not provided"),
+        rawTimingsUs = timingValues.joinToString(", ")
+    )
+}
+
+private suspend fun readLatestSignal(): Pair<SignalPreview?, String> = withContext(Dispatchers.IO) {
+    try {
+        val (responseCode, body) = performEsp32Request("/api/signal/latest")
+        if (responseCode !in 200..299) {
+            return@withContext null to "Signal request failed with HTTP " + responseCode + "."
+        }
+        val signal = parseSignalPreview(body)
+        if (signal == null) {
+            null to JSONObject(body).optString("message", "No signal data is available yet.")
+        } else {
+            signal to "Received signal data from the ESP32."
+        }
+    } catch (error: Exception) {
+        null to (error.message ?: "Could not read signal data from the ESP32.")
+    }
+}
+
+private suspend fun generateAndReadTestSignal(): Pair<SignalPreview?, String> = withContext(Dispatchers.IO) {
+    try {
+        val (postCode, postBody) = performEsp32Request("/api/test/signal", "POST")
+        if (postCode !in 200..299) {
+            return@withContext null to JSONObject(postBody).optString(
+                "message",
+                "ESP32 test request failed with HTTP " + postCode + "."
+            )
+        }
+        val (getCode, getBody) = performEsp32Request("/api/signal/latest")
+        if (getCode !in 200..299) {
+            return@withContext null to "Test data was created, but reading it failed with HTTP " + getCode + "."
+        }
+        val signal = parseSignalPreview(getBody)
+        if (signal == null) {
+            null to "ESP32 did not return a signal sample."
+        } else {
+            signal to "ESP32 returned its simulated test signal successfully."
+        }
+    } catch (error: Exception) {
+        null to (error.message ?: "Could not complete the ESP32 signal test.")
     }
 }
