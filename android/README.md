@@ -4,13 +4,64 @@ Native Android application built with Kotlin and Jetpack Compose.
 
 ## Current milestone
 
-The Android app is a **configuration tool**, not a remote-control interface. It does not provide appliance ON/OFF controls.
+The Android app is a **configuration and monitoring tool**, not an appliance ON/OFF remote.
 
-- Compose dashboard and ESP32 HTTP status check at `http://192.168.4.1/api/status`
 - Add, edit and delete device profiles with a device name and room
-- Add named RF functions to each device (for example: Power, Speed 1, Speed 2, Light)
+- Add named RF functions to each device (labels are not RF codes)
 - Persist device profiles and signal names locally using Android SharedPreferences
-- GPIO reference screen for a classic ESP32-WROOM DevKit, including project pin assignments, candidate GPIOs, input-only pins and boot-strapping cautions
+- Check ESP32 connection and firmware status
+- Display the ESP32 Wi-Fi access point state and the corresponding built-in LED state
+- Start and stop RF learning mode while connected to the ESP32
+- Display the latest signal payload returned by the ESP32
+- Generate clearly marked simulated test data to verify ESP32-to-app data transfer
+- GPIO reference screen for a classic ESP32-WROOM DevKit
+
+## Wi-Fi and built-in LED behavior
+
+Firmware version 0.3.0 uses the built-in LED as the setup Wi-Fi access point indicator:
+
+| ESP32 state | Built-in LED |
+|---|---|
+| Setup Wi-Fi access point ON | ON |
+| Setup Wi-Fi access point OFF | OFF |
+
+Hold the physical ESP32 button for 3 seconds to toggle the setup Wi-Fi access point. Turning it on from the physical button also starts learning mode. Turning it off stops learning mode.
+
+When connected to SmartRF-Setup, the app can request Wi-Fi shutdown using **Turn Wi-Fi OFF**. To turn Wi-Fi back on, use the physical ESP32 button; the phone must then reconnect to SmartRF-Setup.
+
+The app's LED state is read from the ESP32 status endpoint. GPIO2 is the provisional LED pin for a classic ESP32 DevKit and must be checked against the actual board. This firmware assumes an active-HIGH LED, matching the existing board setup.
+
+## ESP32 HTTP endpoints
+
+| Method | Endpoint | Purpose |
+|---|---|---|
+| GET | /api/status | Wi-Fi, LED, learning and firmware status |
+| POST | /api/learning/start | Start learning mode |
+| POST | /api/learning/stop | Stop learning mode |
+| POST | /api/wifi/stop | Stop the setup Wi-Fi access point |
+| GET | /api/signal/latest | Read the latest signal payload |
+| POST | /api/test/signal | Publish a simulated test payload |
+
+The phone app reads signal data from /api/signal/latest. The current implementation uses HTTP polling on demand: tap **Refresh signal** to read the latest payload. This avoids requiring an Android-hosted server or a separate push connection.
+
+## Test ESP32-to-app data transfer
+
+1. Flash firmware version 0.3.0 to the ESP32.
+2. Hold the physical button for 3 seconds. The Wi-Fi access point should start and the built-in LED should turn ON.
+3. Connect the Android phone to SmartRF-Setup. Keep the connection even if Android says the network has no internet.
+4. Open the app and tap **Refresh status**. Confirm Wi-Fi AP and built-in LED both show ON.
+5. Tap **Generate test data**. The app asks the ESP32 to publish a simulated sample, then reads it from /api/signal/latest.
+6. Confirm the app displays the sample name, source, protocol, value and raw timing list.
+7. Another test path: open the ESP32 Serial Monitor at 115200 baud, enter t, then tap **Refresh signal** in the app. The ESP32 publishes the test payload and the app retrieves it.
+8. Tap **Turn Wi-Fi OFF**. The access point should stop and the built-in LED should turn OFF. Alternatively, hold the physical button for 3 seconds to toggle Wi-Fi off.
+
+The test payload is explicitly marked simulated_test / TEST_ONLY. It is not a real RF capture and does not prove that an external remote was received or transmitted.
+
+## RF hardware and signal limitations
+
+Signal names saved under device profiles are labels/metadata only. This milestone verifies transfer of a sample JSON signal payload from the ESP32 to the Android app. It does **not** capture, decode, store, or transmit real RF signals.
+
+When the receiver hardware is integrated, the firmware can publish decoded protocol information and/or raw pulse timings through the same /api/signal/latest response. Real RF compatibility depends on the remote's frequency, modulation, encoding and security scheme. Rolling-code remotes generally cannot be copied by simple fixed-code replay.
 
 ## Current project pin assignments
 
@@ -19,17 +70,15 @@ The Android app is a **configuration tool**, not a remote-control interface. It 
 | 25 | Configuration button | INPUT_PULLUP; button connects to GND |
 | 27 | RF receiver DATA | Reserved for receiver data output |
 | 26 | RF transmitter DATA | Reserved for transmitter data input |
-| 2 | Built-in LED | Board-dependent; verify the actual board |
+| 2 | Built-in LED | Board-dependent; confirm actual board and LED polarity |
 
 Candidate general-purpose pins shown in the app are GPIO4, 13, 14, 16, 17, 18, 19, 21, 22, 23, 32 and 33, subject to the exact board and wiring. GPIO34, 35, 36 and 39 are input-only. GPIO6–11 are normally used by flash. GPIO0, 2, 5, 12 and 15 are strapping pins and require care.
 
-The pin map is illustrative for a classic ESP32-WROOM DevKit. Board variants differ; check the silkscreen and the board documentation before wiring. The app does not detect physical pin availability from the ESP32.
+The pin map is illustrative for a classic ESP32-WROOM DevKit. Board variants differ; check the silkscreen and board documentation before wiring. The app does not detect physical pin availability from the ESP32.
 
-## RF status and limitations
+## Device data storage
 
-Signal names saved in the app are labels/metadata only. The app does **not** capture, decode, store or transmit RF codes yet. Actual RF learning and transmission require compatible receiver/transmitter modules, a compatible remote, and hardware testing. GPIO assignments in the app are a reference, not a live pin configuration sent to the ESP32.
-
-Device data is currently stored only on this Android device; it is not synchronized with the ESP32 or another phone.
+Device profiles and signal labels are currently stored only on this Android device using SharedPreferences. They are not synchronized with the ESP32 or another phone. The latest signal payload is currently kept in ESP32 RAM and is lost when the ESP32 restarts.
 
 ## Requirements
 
@@ -39,26 +88,7 @@ Device data is currently stored only on this Android device; it is not synchroni
 
 ## Open the project
 
-Open the `android` directory in Android Studio and allow Gradle sync to complete.
-
-## Test ESP32 connection
-
-1. Hold the ESP32 configuration button for 3 seconds.
-2. Connect the Android phone to the `SmartRF-Setup` Wi-Fi network.
-3. Keep the phone connected even if Android reports that the network has no internet.
-4. Open the app and tap **Check ESP32 connection**.
-
-The phone must be connected to the ESP32 access point for the local status request to work.
-
-## Test device and signal setup
-
-1. Tap **Add**, enter a device name and room.
-2. Enter signal labels separated by commas, for example: `Power, Speed 1, Speed 2, Light`.
-3. Save the device. Use the edit icon to change its details and signal labels.
-4. Use the delete icon to remove a device.
-5. Close and reopen the app; the saved device profiles should remain.
-
-Remember: these signal entries are names only until RF capture/transmission is implemented and tested.
+Open the android directory in Android Studio and allow Gradle sync to complete.
 
 ## Security note
 
