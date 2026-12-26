@@ -252,7 +252,7 @@ private fun SmartRemoteDashboard() {
                             }
                             Text(
                                 if (rfHardwareReady) "RF receiver hardware is reported ready."
-                                else "RF receiver hardware is not integrated yet. For a live software test, send a SIGNAL line to the ESP32 through the PC Serial Monitor.",
+                                else "RF receiver hardware is not integrated yet. For a live software test, send a SIGNAL line from your PC Serial Monitor to the ESP32.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = if (rfHardwareReady) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
                             )
@@ -781,7 +781,7 @@ private suspend fun saveSignalToEsp32(
             .put("id", recordId)
             .put("captureId", captured.id)
             .put("name", name)
-            .put("deviceName", captured.deviceName.ifBlank { "Remote" })
+            .put("remoteName", captured.deviceName.ifBlank { "Remote" })
             .put("room", room)
             .put("source", captured.source)
             .put("protocol", captured.protocol)
