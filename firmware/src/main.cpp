@@ -82,27 +82,6 @@ bool containsSignalId(const String &ids, const String &id) {
   return false;
 }
 
-void publishTestSignal() {
-  latestSignalJson = "{";
-  latestSignalJson += "\"available\":true,";
-  latestSignalJson += "\"id\":\"test-";
-  latestSignalJson += String(millis());
-  latestSignalJson += "\",";
-  latestSignalJson += "\"name\":\"ESP32 Test Signal\",";
-  latestSignalJson += "\"remoteName\":\"Remote\",";
-  latestSignalJson += "\"source\":\"simulated_test\",";
-  latestSignalJson += "\"protocol\":\"TEST_ONLY\",";
-  latestSignalJson += "\"frequencyHz\":null,";
-  latestSignalJson += "\"bitLength\":24,";
-  latestSignalJson += "\"value\":\"0xA1B2C3\",";
-  latestSignalJson += "\"rawTimingsUs\":[450,1350,450,450,450,1350],";
-  latestSignalJson += "\"capturedAtMs\":";
-  latestSignalJson += String(millis());
-  latestSignalJson += "}";
-  hasLatestSignal = true;
-  Serial.println("[Signal] Published simulated test data. This is not an RF capture.");
-}
-
 void sendStatus() {
   String json = "{";
   json += "\"device\":\"Smart RF Remote\",";
@@ -369,29 +348,18 @@ void setup() {
   server.on("/api/signals", HTTP_PUT, saveSignalRecord);
   server.on("/api/signals", HTTP_DELETE, deleteSignalRecord);
 
-  server.on("/api/test/signal", HTTP_POST, []() {
-    if (!setupApActive) {
-      server.send(503, "application/json",
-                  "{\"success\":false,\"message\":\"Setup Wi-Fi is not active.\"}");
-      return;
-    }
-    publishTestSignal();
-    server.send(200, "application/json",
-                "{\"success\":true,\"message\":\"Simulated test data published. This is not a real RF capture.\"}");
-  });
-
   server.onNotFound([]() {
     server.send(404, "application/json",
                 "{\"error\":\"not_found\",\"message\":\"Endpoint not found\"}");
   });
 
   Serial.println();
-  Serial.println("Smart RF Remote firmware v0.4.0");
+  Serial.println("Smart RF Remote firmware v0.5.0");
   Serial.println("Hold the configuration button for 3 seconds to toggle Wi-Fi access point.");
   Serial.println("Built-in LED is ON only while the setup Wi-Fi access point is active.");
   Serial.println("Saved signal records are stored persistently in ESP32 NVS flash.");
-  Serial.println("Serial Monitor: enter t to publish simulated signal test data.");
-  Serial.println("RF capture is not available until the receiver module is integrated.");
+  Serial.println("Send serial signal data from the PC. Type HELP for the input format.");
+  Serial.println("Serial-injected data is for testing; RF receiver capture is not integrated yet.");
 }
 
 void loop() {
@@ -405,12 +373,7 @@ void loop() {
     }
   }
 
-  while (Serial.available() > 0) {
-    const char command = static_cast<char>(Serial.read());
-    if (command == 't' || command == 'T') {
-      publishTestSignal();
-    }
-  }
+  updateSerialInput();
 
   delay(5);
 }
