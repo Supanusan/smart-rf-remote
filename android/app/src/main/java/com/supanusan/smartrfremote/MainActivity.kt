@@ -15,6 +15,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -41,6 +42,8 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -108,6 +111,7 @@ private fun SmartRemoteDashboard() {
     var learningMessage by remember { mutableStateOf("Start learning to receive a signal from the ESP32.") }
 
     var latestSignal by remember { mutableStateOf<SignalRecord?>(null) }
+    var retrievingSignal by remember { mutableStateOf(false) }
     var showAddSignalForm by remember { mutableStateOf(false) }
     var signalName by remember { mutableStateOf("") }
     var roomName by remember { mutableStateOf("") }
@@ -121,11 +125,8 @@ private fun SmartRemoteDashboard() {
     var showingGpio by remember { mutableStateOf(false) }
 
     val scope = rememberCoroutineScope()
-    val savedCaptureIds by rememberUpdatedState(savedSignals.map { it.captureId }.toSet())
-    val currentLatestSignalId by rememberUpdatedState(latestSignal?.id)
-    val isAddSignalFormOpen by rememberUpdatedState(showAddSignalForm)
+    val clipboardManager = LocalClipboardManager.current
 
-    // Signal delivery is polled while connected. The ESP32 remains the source of truth.
     LaunchedEffect(wifiApActive) {
         if (wifiApActive) {
             val libraryResult = fetchSavedSignals()
@@ -133,26 +134,8 @@ private fun SmartRemoteDashboard() {
                 savedSignals = libraryResult.first!!
                 libraryMessage = libraryResult.second
             }
-
-            while (true) {
-                val incoming = fetchLatestSignal().first
-                if (incoming != null &&
-                    !savedCaptureIds.contains(incoming.id) &&
-                    !isAddSignalFormOpen
-                ) {
-                    if (currentLatestSignalId != incoming.id) {
-                        latestSignal = incoming
-                        signalName = ""
-                        roomName = ""
-                        showAddSignalForm = false
-                        signalMessage = "New signal received. Tap Add New when you are ready to label and save it."
-                    }
-                }
-                delay(1200)
-            }
         }
     }
-
 
     Scaffold(
         topBar = {
@@ -310,10 +293,58 @@ private fun SmartRemoteDashboard() {
                                 }
                             }
                             Text(
-                                "The signal should arrive from the ESP32 automatically. No manual code entry is required.",
+                                "After capturing a signal with your physical remote, press Get Data to retrieve and display it from the ESP32.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                        }
+                    }
+                }
+
+                item {
+                    Card {
+                        Column(
+                            Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text("2. RETRIEVE SIGNAL", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                "Signal retrieval is manual. Capture a signal using your RF remote, then press Get Data.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Button(
+                                enabled = wifiApActive && !retrievingSignal,
+                                onClick = {
+                                    scope.launch {
+                                        retrievingSignal = true
+                                        val result = fetchLatestSignal()
+                                        if (result.first != null) {
+                                            latestSignal = result.first
+                                            signalName = ""
+                                            roomName = ""
+                                            showAddSignalForm = false
+                                        }
+                                        signalMessage = result.second
+                                        retrievingSignal = false
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(if (retrievingSignal) "Getting data..." else "Get Data")
+                            }
+                            FilledTonalButton(
+                                enabled = latestSignal != null && !showAddSignalForm && !savingSignal,
+                                onClick = {
+                                    signalName = ""
+                                    roomName = ""
+                                    showAddSignalForm = true
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Add New")
+                            }
+                            Text(signalMessage, style = MaterialTheme.typography.bodySmall)
                         }
                     }
                 }
@@ -331,21 +362,29 @@ private fun SmartRemoteDashboard() {
                             ) {
                                 Text("2. SIGNAL RECEIVED", style = MaterialTheme.typography.titleMedium)
                                 Text(signalMessage, style = MaterialTheme.typography.bodySmall)
-                                SignalTechnicalDetails(latestSignal!!)
                                 Text(
                                     "Remote name: " + latestSignal!!.deviceName,
                                     style = MaterialTheme.typography.bodySmall
                                 )
-                                Button(
-                                    onClick = {
-                                        signalName = ""
-                                        roomName = ""
-                                        showAddSignalForm = true
-                                    },
-                                    modifier = Modifier.fillMaxWidth()
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Text("Add New")
+                                    Column(Modifier.weight(1f)) {
+                                        Text("DECODED VALUE", style = MaterialTheme.typography.labelSmall)
+                                        Text(latestSignal!!.value, style = MaterialTheme.typography.titleMedium)
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            clipboardManager.setText(AnnotatedString(latestSignal!!.value))
+                                            signalMessage = "Decoded signal value copied to clipboard."
+                                        }
+                                    ) {
+                                        Icon(Icons.Default.ContentCopy, contentDescription = "Copy decoded signal value")
+                                    }
                                 }
+                                SignalTechnicalDetails(latestSignal!!)
                             }
                         }
                     }
@@ -531,7 +570,6 @@ private fun SignalTechnicalDetails(signal: SignalRecord) {
             style = MaterialTheme.typography.bodySmall
         )
         Text("Bit length: " + signal.bitLength, style = MaterialTheme.typography.bodySmall)
-        Text("Decoded value: " + signal.value, style = MaterialTheme.typography.bodyMedium)
         Text(
             "Raw timings (µs): " + signal.rawTimingsUs.joinToString(", "),
             style = MaterialTheme.typography.bodySmall
