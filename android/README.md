@@ -17,7 +17,7 @@ There is no manual entry of hexadecimal RF values or raw timings in the main wor
 
 ## Current implementation status
 
-### Implemented in firmware 0.4.0
+### Implemented in firmware 0.5.0
 
 - Wi-Fi access point on/off state drives the built-in LED state.
 - Hold the physical button for 3 seconds to toggle the Wi-Fi access point. Starting Wi-Fi from the physical button also starts learning mode.
@@ -63,7 +63,7 @@ The signal library is owned by the ESP32. Android refreshes it from the ESP32; t
 
 The actual RF receiver modules have not yet been integrated, so the current firmware does not capture a physical remote. Use the simulated test data to verify the rest of the workflow:
 
-1. Flash firmware 0.4.0 to the ESP32.
+1. Flash firmware 0.5.0 to the ESP32.
 2. Hold the physical button for 3 seconds. The access point should start and the built-in LED should turn ON.
 3. Connect the phone to SmartRF-Setup. Keep the phone connected to this network even if Android says it has no internet.
 4. Open the app and tap Refresh status.
