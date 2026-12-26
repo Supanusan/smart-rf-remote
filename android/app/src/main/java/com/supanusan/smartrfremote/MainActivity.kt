@@ -53,6 +53,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -62,6 +63,7 @@ import java.net.URL
 private data class Esp32Status(
     val connection: String,
     val detail: String,
+    val reachable: Boolean,
     val wifiApActive: Boolean,
     val ledOn: Boolean,
     val learningActive: Boolean,
@@ -123,6 +125,11 @@ private val tamilLabels = mapOf(
     "Room / location" to "அறை / இடம்",
     "Save signal to ESP32" to "சிக்னலை ESP32-இல் சேமிக்க",
     "Saving to ESP32..." to "ESP32-இல் சேமிக்கப்படுகிறது...",
+    "ESP32 is connected and ready to save." to "ESP32 இணைக்கப்பட்டுள்ளது; சேமிக்கத் தயார்.",
+    "Phone is not connected to the ESP32. Connect to SmartRF-Setup before saving." to "தொலைபேசி ESP32-உடன் இணைக்கப்படவில்லை. சேமிப்பதற்கு முன் SmartRF-Setup Wi-Fi-இல் இணையுங்கள்.",
+    "Connect to ESP32" to "ESP32-உடன் இணையுங்கள்",
+    "Connect your phone to the ESP32 Wi-Fi network named SmartRF-Setup. Return to this page; the app checks the connection every 5 seconds." to "SmartRF-Setup என்ற ESP32 Wi-Fi வலையமைப்பில் தொலைபேசியை இணைக்கவும். பின்னர் இந்தப் பக்கத்திற்குத் திரும்புங்கள்; செயலி ஒவ்வொரு 5 விநாடிக்கும் இணைப்பைச் சரிபார்க்கும்.",
+    "OK" to "சரி",
     "Classic ESP32-WROOM DevKit reference" to "Classic ESP32-WROOM DevKit விவரம்",
     "Source: " to "மூலம்: ",
     "Protocol: " to "புரோட்டோகால்: ",
@@ -168,6 +175,8 @@ private fun SmartRemoteDashboard() {
     var deviceDetail by remember { mutableStateOf("Connect your phone to SmartRF-Setup, then refresh the connection.") }
     var checking by remember { mutableStateOf(false) }
     var wifiApActive by remember { mutableStateOf(false) }
+    var esp32Connected by remember { mutableStateOf(false) }
+    var showConnectDialog by remember { mutableStateOf(false) }
     var ledOn by remember { mutableStateOf(false) }
     var wifiBusy by remember { mutableStateOf(false) }
 
@@ -205,6 +214,21 @@ private fun SmartRemoteDashboard() {
                 savedSignals = libraryResult.first!!
                 libraryMessage = libraryResult.second
             }
+        }
+    }
+
+    // Check the actual phone-to-ESP32 HTTP connection, not just the phone's Wi-Fi toggle.
+    LaunchedEffect(Unit) {
+        while (true) {
+            val result = checkEsp32Status()
+            esp32Connected = result.reachable
+            deviceStatus = result.connection
+            deviceDetail = result.detail
+            wifiApActive = result.wifiApActive
+            ledOn = result.ledOn
+            learningActive = result.learningActive
+            rfHardwareReady = result.rfHardwareReady
+            delay(5_000)
         }
     }
 
@@ -282,6 +306,7 @@ private fun SmartRemoteDashboard() {
                 roomName = roomName,
                 onRoomNameChange = { roomName = it },
                 saving = savingSignal,
+                esp32Connected = esp32Connected,
                 onCopyDecodedValue = {
                     val value = if (manualEntryMode) manualDecodedValue else latestSignal?.value.orEmpty()
                     clipboardManager.setText(AnnotatedString(value))
@@ -289,38 +314,53 @@ private fun SmartRemoteDashboard() {
                 },
                 onBack = { showAddSignalPage = false },
                 onSave = {
-                    val captured = if (manualEntryMode) {
-                        SignalRecord(
-                            id = "manual-" + System.currentTimeMillis(),
-                            captureId = "manual-" + System.currentTimeMillis(),
-                            name = signalName.trim(),
-                            deviceName = manualRemoteName.ifBlank { "Remote" },
-                            room = roomName.trim(),
-                            source = "manual",
-                            protocol = manualProtocol.ifBlank { "Unknown" },
-                            frequencyHz = null,
-                            bitLength = 0,
-                            value = manualDecodedValue.trim(),
-                            rawTimingsUs = emptyList(),
-                            capturedAtMs = System.currentTimeMillis()
-                        )
-                    } else latestSignal
-                    if (captured != null) {
-                        scope.launch {
-                            savingSignal = true
-                            val result = saveSignalToEsp32(captured, signalName.trim(), roomName.trim())
-                            signalMessage = result.second
-                            if (result.first) {
-                                latestSignal = null
-                                showAddSignalPage = false
-                                manualEntryMode = false
-                                val refreshed = fetchSavedSignals()
-                                if (refreshed.first != null) {
-                                    savedSignals = refreshed.first!!
-                                    libraryMessage = refreshed.second
+                    if (!esp32Connected) {
+                        showConnectDialog = true
+                    } else {
+                        val captured = if (manualEntryMode) {
+                            SignalRecord(
+                                id = "manual-" + System.currentTimeMillis(),
+                                captureId = "manual-" + System.currentTimeMillis(),
+                                name = signalName.trim(),
+                                deviceName = manualRemoteName.ifBlank { "Remote" },
+                                room = roomName.trim(),
+                                source = "manual",
+                                protocol = manualProtocol.ifBlank { "Unknown" },
+                                frequencyHz = null,
+                                bitLength = 0,
+                                value = manualDecodedValue.trim(),
+                                rawTimingsUs = emptyList(),
+                                capturedAtMs = System.currentTimeMillis()
+                            )
+                        } else latestSignal
+                        if (captured != null) {
+                            scope.launch {
+                                savingSignal = true
+                                val result = saveSignalToEsp32(captured, signalName.trim(), roomName.trim())
+                                signalMessage = result.second
+                                if (result.first) {
+                                    latestSignal = null
+                                    showAddSignalPage = false
+                                    manualEntryMode = false
+                                    val refreshed = fetchSavedSignals()
+                                    if (refreshed.first != null) {
+                                        savedSignals = refreshed.first!!
+                                        libraryMessage = refreshed.second
+                                    }
+                                } else {
+                                    // Recheck after a failed save to catch a connection lost between polling cycles.
+                                    val status = checkEsp32Status()
+                                    esp32Connected = status.reachable
+                                    deviceStatus = status.connection
+                                    deviceDetail = status.detail
+                                    wifiApActive = status.wifiApActive
+                                    ledOn = status.ledOn
+                                    learningActive = status.learningActive
+                                    rfHardwareReady = status.rfHardwareReady
+                                    if (!status.reachable) showConnectDialog = true
                                 }
+                                savingSignal = false
                             }
-                            savingSignal = false
                         }
                     }
                 }
@@ -363,6 +403,7 @@ private fun SmartRemoteDashboard() {
                                         scope.launch {
                                             checking = true
                                             val result = checkEsp32Status()
+                                            esp32Connected = result.reachable
                                             deviceStatus = result.connection
                                             deviceDetail = result.detail
                                             wifiApActive = result.wifiApActive
@@ -600,6 +641,23 @@ private fun SmartRemoteDashboard() {
         }
     }
 
+    if (showConnectDialog) {
+        AlertDialog(
+            onDismissRequest = { showConnectDialog = false },
+            title = { Text(tr("Connect to ESP32")) },
+            text = {
+                Text(
+                    tr("Connect your phone to the ESP32 Wi-Fi network named SmartRF-Setup. Return to this page; the app checks the connection every 5 seconds.")
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { showConnectDialog = false }) {
+                    Text(tr("OK"))
+                }
+            }
+        )
+    }
+
     deleteTarget?.let { target ->
         AlertDialog(
             onDismissRequest = { deleteTarget = null },
@@ -644,6 +702,7 @@ private fun AddSignalPage(
     roomName: String,
     onRoomNameChange: (String) -> Unit,
     saving: Boolean,
+    esp32Connected: Boolean,
     onCopyDecodedValue: () -> Unit,
     onBack: () -> Unit,
     onSave: () -> Unit
@@ -672,6 +731,15 @@ private fun AddSignalPage(
                     Text(
                         if (manualEntry) "ENTER SIGNAL DATA" else "SIGNAL RECEIVED FROM ESP32",
                         style = MaterialTheme.typography.titleMedium
+                    )
+                    Text(
+                        tr(
+                            if (esp32Connected) "ESP32 is connected and ready to save."
+                            else "Phone is not connected to the ESP32. Connect to SmartRF-Setup before saving."
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (esp32Connected) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.error
                     )
                     if (manualEntry) {
                         OutlinedTextField(
@@ -893,6 +961,7 @@ private suspend fun checkEsp32Status(): Esp32Status = withContext(Dispatchers.IO
                 false,
                 false,
                 false,
+                false,
                 0
             )
         }
@@ -902,6 +971,7 @@ private suspend fun checkEsp32Status(): Esp32Status = withContext(Dispatchers.IO
             if (active) "ESP32 connected" else "ESP32 reachable",
             if (active) "Firmware " + json.optString("firmwareVersion", "unknown") + " is responding."
             else "Wi-Fi is OFF. Hold the ESP32 button for 3 seconds to turn it on.",
+            true,
             active,
             json.optBoolean("ledOn", active),
             json.optBoolean("learningActive", false),
@@ -912,6 +982,7 @@ private suspend fun checkEsp32Status(): Esp32Status = withContext(Dispatchers.IO
         Esp32Status(
             "Not connected",
             error.message ?: "Could not reach 192.168.4.1. Join SmartRF-Setup and try again.",
+            false,
             false,
             false,
             false,
