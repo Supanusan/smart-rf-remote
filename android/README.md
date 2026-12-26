@@ -4,10 +4,12 @@ Native Android application built with Kotlin and Jetpack Compose.
 
 ## Current milestone
 
-- Compose dashboard scaffold
-- Sample appliance cards
-- Local demo toggles (no RF transmission)
-- HTTP status check for the ESP32 at `http://192.168.4.1/api/status`
+- Compose dashboard and ESP32 HTTP status check at `http://192.168.4.1/api/status`
+- Add appliances with a name and room
+- Edit appliance names and rooms
+- Delete appliances with a confirmation step
+- Persist appliance list and demo toggle state locally using Android SharedPreferences
+- Demo ON/OFF controls are local only; they do not transmit RF
 
 ## Requirements
 
@@ -28,8 +30,15 @@ Open the `android` directory in Android Studio and allow Gradle sync to complete
 
 The phone must be connected to the ESP32 access point for the local status request to work.
 
+## Test appliance management
+
+1. Tap **Add**, enter an appliance name and room, then tap **Save**.
+2. Use the edit icon to change its name or room.
+3. Use the delete icon and confirm to remove it.
+4. Toggle an appliance, close the app, and reopen it. The appliance list and demo toggle state should remain.
+
 ## Important limitations
 
-The appliance cards currently use local in-memory demo state. They do not send RF commands and their state resets when the app restarts. Real RF learning and transmission require the 433 MHz modules and a compatible fixed-code remote to be tested.
+Appliance data is stored locally on this Android device. It is not yet synchronized with ESP32 or another phone. Demo toggles do not send RF commands and do not prove the physical appliance is on or off. Real RF learning and transmission require the 433 MHz modules and a compatible remote to be tested.
 
 The ESP32 setup Wi-Fi password in the current firmware is a development password. Replace it before real-world deployment.
