@@ -1,6 +1,5 @@
 package com.supanusan.smartrfremote
 
-import android.content.Context
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -15,9 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -37,14 +34,13 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -55,8 +51,29 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 
-private const val PREFS_NAME = "smart_rf_remote"
-private const val DEVICES_KEY = "appliances"
+private data class Esp32Status(
+    val connection: String,
+    val detail: String,
+    val wifiApActive: Boolean,
+    val ledOn: Boolean,
+    val learningActive: Boolean,
+    val savedSignalCount: Int
+)
+
+private data class SignalRecord(
+    val id: String,
+    val captureId: String,
+    val name: String,
+    val deviceName: String,
+    val room: String,
+    val source: String,
+    val protocol: String,
+    val frequencyHz: Long?,
+    val bitLength: Int,
+    val value: String,
+    val rawTimingsUs: List<Long>,
+    val capturedAtMs: Long
+)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -74,111 +91,67 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private data class RemoteDevice(
-    val id: Long,
-    val name: String,
-    val room: String,
-    val signals: List<String> = emptyList()
-)
-
-private data class Esp32Status(
-    val connection: String,
-    val detail: String,
-    val wifiApActive: Boolean,
-    val ledOn: Boolean,
-    val learningActive: Boolean
-)
-
-private data class SignalPreview(
-    val id: String,
-    val name: String,
-    val source: String,
-    val protocol: String,
-    val frequencyHz: Long?,
-    val bitLength: Int,
-    val value: String,
-    val rawTimingsUs: String
-)
-
-private fun loadDevices(context: Context): List<RemoteDevice> {
-    val stored = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        .getString(DEVICES_KEY, null) ?: return emptyList()
-
-    return try {
-        val array = JSONArray(stored)
-        List(array.length()) { index ->
-            val item = array.getJSONObject(index)
-            val signalArray = item.optJSONArray("signals") ?: JSONArray()
-            RemoteDevice(
-                id = item.getLong("id"),
-                name = item.getString("name"),
-                room = item.optString("room", "Unassigned"),
-                signals = List(signalArray.length()) { signalArray.getString(it) }
-            )
-        }
-    } catch (_: Exception) {
-        emptyList()
-    }
-}
-
-private fun saveDevices(context: Context, devices: List<RemoteDevice>) {
-    val array = JSONArray()
-    devices.forEach { device ->
-        val signals = JSONArray()
-        device.signals.forEach { signals.put(it) }
-        array.put(
-            JSONObject()
-                .put("id", device.id)
-                .put("name", device.name)
-                .put("room", device.room)
-                .put("signals", signals)
-        )
-    }
-    context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        .edit()
-        .putString(DEVICES_KEY, array.toString())
-        .apply()
-}
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SmartRemoteDashboard() {
-    val context = LocalContext.current
-    val devices = remember {
-        mutableStateListOf<RemoteDevice>().apply { addAll(loadDevices(context)) }
-    }
-    var showingPins by remember { mutableStateOf(false) }
     var deviceStatus by remember { mutableStateOf("Not checked") }
-    var deviceDetail by remember { mutableStateOf("Connect to SmartRF-Setup to check your ESP32.") }
+    var deviceDetail by remember { mutableStateOf("Connect your phone to SmartRF-Setup, then refresh the connection.") }
     var checking by remember { mutableStateOf(false) }
     var wifiApActive by remember { mutableStateOf(false) }
     var ledOn by remember { mutableStateOf(false) }
     var wifiBusy by remember { mutableStateOf(false) }
+
     var learningActive by remember { mutableStateOf(false) }
     var learningBusy by remember { mutableStateOf(false) }
-    var learningMessage by remember { mutableStateOf("Connect to the ESP32 to start learning mode.") }
-    var signalBusy by remember { mutableStateOf(false) }
-    var signalMessage by remember { mutableStateOf("No signal data loaded. Use the test button or refresh.") }
-    var latestSignal by remember { mutableStateOf<SignalPreview?>(null) }
-    var editorTarget by remember { mutableStateOf<RemoteDevice?>(null) }
-    var showEditor by remember { mutableStateOf(false) }
-    var deleteTarget by remember { mutableStateOf<RemoteDevice?>(null) }
-    val scope = rememberCoroutineScope()
+    var learningMessage by remember { mutableStateOf("Start learning to receive a signal from the ESP32.") }
 
-    // Poll for new ESP32 signal data while the app is connected to its setup access point.
+    var latestSignal by remember { mutableStateOf<SignalRecord?>(null) }
+    var signalName by remember { mutableStateOf("") }
+    var deviceName by remember { mutableStateOf("") }
+    var roomName by remember { mutableStateOf("") }
+    var savingSignal by remember { mutableStateOf(false) }
+    var signalMessage by remember { mutableStateOf("No new signal received yet.") }
+
+    var savedSignals by remember { mutableStateOf<List<SignalRecord>>(emptyList()) }
+    var libraryMessage by remember { mutableStateOf("Connect to the ESP32 to load its saved signal library.") }
+    var libraryBusy by remember { mutableStateOf(false) }
+    var deleteTarget by remember { mutableStateOf<SignalRecord?>(null) }
+    var showingGpio by remember { mutableStateOf(false) }
+    var testBusy by remember { mutableStateOf(false) }
+
+    val scope = rememberCoroutineScope()
+    val savedCaptureIds by rememberUpdatedState(savedSignals.map { it.captureId }.toSet())
+
+    // Signal delivery is polled while connected. The ESP32 remains the source of truth.
     LaunchedEffect(wifiApActive) {
-        while (wifiApActive) {
-            val result = readLatestSignal()
-            val incoming = result.first
-            if (incoming != null && incoming.id != latestSignal?.id) {
-                latestSignal = incoming
-                signalMessage = "New signal data received from the ESP32."
+        if (wifiApActive) {
+            val libraryResult = fetchSavedSignals()
+            if (libraryResult.first != null) {
+                savedSignals = libraryResult.first!!
+                libraryMessage = libraryResult.second
             }
-            delay(1500)
+
+            while (true) {
+                val incoming = fetchLatestSignal().first
+                if (incoming != null && !savedCaptureIds.contains(incoming.id)) {
+                    if (latestSignal?.id != incoming.id) {
+                        latestSignal = incoming
+                        signalName = ""
+                        deviceName = ""
+                        roomName = ""
+                        signalMessage = "New signal received from the ESP32. Add a name and save it to the ESP32."
+                    }
+                }
+                delay(1200)
+            }
         }
     }
 
-    fun persist() = saveDevices(context, devices.toList())
+    LaunchedEffect(latestSignal?.id) {
+        if (latestSignal != null && signalName.isBlank()) {
+            signalName = "New signal"
+        }
+    }
 
     Scaffold(
         topBar = {
@@ -187,15 +160,15 @@ private fun SmartRemoteDashboard() {
                     Column {
                         Text("Smart RF Remote")
                         Text(
-                            if (showingPins) "ESP32 GPIO reference" else "Device and signal setup",
+                            if (showingGpio) "Hardware pin reference" else "RF signal manager",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 },
                 actions = {
-                    TextButton(onClick = { showingPins = !showingPins }) {
-                        Text(if (showingPins) "Devices" else "GPIO pins")
+                    TextButton(onClick = { showingGpio = !showingGpio }) {
+                        Text(if (showingGpio) "Signals" else "GPIO")
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -204,43 +177,42 @@ private fun SmartRemoteDashboard() {
             )
         }
     ) { padding ->
-        if (showingPins) {
-            GpioPinoutScreen(Modifier.fillMaxSize().padding(padding))
+        if (showingGpio) {
+            GpioReferenceScreen(Modifier.fillMaxSize().padding(padding))
         } else {
             LazyColumn(
-                modifier = Modifier.fillMaxSize().padding(padding).padding(horizontal = 20.dp),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding)
+                    .padding(horizontal = 18.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 item {
-                    Spacer(Modifier.height(2.dp))
                     Card(
                         colors = CardDefaults.cardColors(
                             containerColor = MaterialTheme.colorScheme.primaryContainer
                         )
                     ) {
-                        Column(Modifier.padding(16.dp)) {
+                        Column(
+                            Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
                             Text("ESP32 CONNECTION", style = MaterialTheme.typography.labelMedium)
-                            Spacer(Modifier.height(6.dp))
                             Text(deviceStatus, style = MaterialTheme.typography.titleLarge)
-                            Text(deviceDetail, style = MaterialTheme.typography.bodyMedium)
-                            Spacer(Modifier.height(8.dp))
+                            Text(deviceDetail, style = MaterialTheme.typography.bodySmall)
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Text(
-                                    "Wi-Fi AP: " + if (wifiApActive) "ON" else "OFF",
-                                    style = MaterialTheme.typography.labelLarge
-                                )
+                                Text("Wi-Fi AP: " + if (wifiApActive) "ON" else "OFF")
                                 Text(
                                     "Built-in LED: " + if (ledOn) "ON" else "OFF",
-                                    style = MaterialTheme.typography.labelLarge,
                                     color = if (ledOn) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Button(
-                                    enabled = !checking && !wifiBusy,
+                                    enabled = !checking,
                                     onClick = {
                                         scope.launch {
                                             checking = true
@@ -278,15 +250,146 @@ private fun SmartRemoteDashboard() {
                                     Text(if (wifiBusy) "Turning off..." else "Turn Wi-Fi OFF")
                                 }
                             }
-                            Spacer(Modifier.height(6.dp))
                             Text(
-                                "To turn Wi-Fi ON again, hold the ESP32 button for 3 seconds. The LED should light while its setup access point is active.",
+                                "Turn Wi-Fi ON using the ESP32 button: hold it for 3 seconds. The built-in LED should turn ON with the access point.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
                 }
+
+                item {
+                    Card {
+                        Column(
+                            Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text("1. LEARN A SIGNAL", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                if (learningActive) "ESP32 is in learning mode." else "Put the ESP32 into learning mode, then press a button on your existing RF remote.",
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                            Text(learningMessage, style = MaterialTheme.typography.bodySmall)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(
+                                    enabled = wifiApActive && !learningBusy && !learningActive,
+                                    onClick = {
+                                        scope.launch {
+                                            learningBusy = true
+                                            val result = setLearningMode(true)
+                                            learningActive = result.first
+                                            learningMessage = result.second
+                                            learningBusy = false
+                                        }
+                                    }
+                                ) {
+                                    Text(if (learningBusy) "Please wait..." else "Start learning")
+                                }
+                                FilledTonalButton(
+                                    enabled = wifiApActive && !learningBusy && learningActive,
+                                    onClick = {
+                                        scope.launch {
+                                            learningBusy = true
+                                            val result = setLearningMode(false)
+                                            learningActive = result.first
+                                            learningMessage = result.second
+                                            learningBusy = false
+                                        }
+                                    }
+                                ) {
+                                    Text("Stop learning")
+                                }
+                            }
+                            Text(
+                                "The signal should arrive from the ESP32 automatically. No manual code entry is required.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+
+                if (latestSignal != null) {
+                    item {
+                        Card(
+                            colors = CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.secondaryContainer
+                            )
+                        ) {
+                            Column(
+                                Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text("2. SIGNAL RECEIVED", style = MaterialTheme.typography.titleMedium)
+                                Text(signalMessage, style = MaterialTheme.typography.bodySmall)
+                                SignalTechnicalDetails(latestSignal!!)
+                                OutlinedTextField(
+                                    value = signalName,
+                                    onValueChange = { signalName = it },
+                                    label = { Text("Signal name") },
+                                    placeholder = { Text("Power, Speed 1, Light...") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                OutlinedTextField(
+                                    value = deviceName,
+                                    onValueChange = { deviceName = it },
+                                    label = { Text("Device name") },
+                                    placeholder = { Text("Bedroom fan") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                OutlinedTextField(
+                                    value = roomName,
+                                    onValueChange = { roomName = it },
+                                    label = { Text("Room / location") },
+                                    placeholder = { Text("Bedroom") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                Button(
+                                    enabled = !savingSignal &&
+                                        signalName.isNotBlank() &&
+                                        deviceName.isNotBlank() &&
+                                        roomName.isNotBlank(),
+                                    onClick = {
+                                        val captured = latestSignal
+                                        if (captured != null) {
+                                            scope.launch {
+                                                savingSignal = true
+                                                val result = saveSignalToEsp32(
+                                                    captured,
+                                                    signalName.trim(),
+                                                    deviceName.trim(),
+                                                    roomName.trim()
+                                                )
+                                                signalMessage = result.second
+                                                if (result.first) {
+                                                    latestSignal = null
+                                                    val refreshed = fetchSavedSignals()
+                                                    if (refreshed.first != null) {
+                                                        savedSignals = refreshed.first!!
+                                                        libraryMessage = refreshed.second
+                                                    }
+                                                }
+                                                savingSignal = false
+                                            }
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(if (savingSignal) "Saving to ESP32..." else "Save signal to ESP32")
+                                }
+                                Text(
+                                    "Only the name, device and room are entered manually. The RF code and timing data are sent from the ESP32 automatically.",
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            }
+                        }
+                    }
+                }
+
                 item {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -294,190 +397,107 @@ private fun SmartRemoteDashboard() {
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Column {
-                            Text("My devices", style = MaterialTheme.typography.titleLarge)
+                            Text("3. ESP32 SIGNAL LIBRARY", style = MaterialTheme.typography.titleMedium)
                             Text(
-                                "Create device profiles and name their RF functions.",
+                                savedSignals.size.toString() + " saved signal(s)",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        FilledTonalButton(onClick = {
-                            editorTarget = null
-                            showEditor = true
-                        }) {
-                            Icon(Icons.Default.Add, contentDescription = null)
-                            Text(" Add")
+                        TextButton(
+                            enabled = wifiApActive && !libraryBusy,
+                            onClick = {
+                                scope.launch {
+                                    libraryBusy = true
+                                    val result = fetchSavedSignals()
+                                    if (result.first != null) {
+                                        savedSignals = result.first!!
+                                    }
+                                    libraryMessage = result.second
+                                    libraryBusy = false
+                                }
+                            }
+                        ) {
+                            Text(if (libraryBusy) "Loading..." else "Refresh")
                         }
                     }
+                    Text(libraryMessage, style = MaterialTheme.typography.bodySmall)
                 }
-                if (devices.isEmpty()) {
+
+                if (savedSignals.isEmpty()) {
                     item {
                         Text(
-                            "No devices added yet. Add a fan, light, TV, or another RF-controlled device.",
+                            "No signals saved on the ESP32 yet. Learn a signal, add its label and save it here.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(vertical = 18.dp)
+                            modifier = Modifier.padding(vertical = 8.dp)
                         )
                     }
                 }
-                items(devices, key = { it.id }) { device ->
-                    DeviceCard(
-                        device = device,
-                        onEdit = {
-                            editorTarget = device
-                            showEditor = true
-                        },
-                        onDelete = { deleteTarget = device }
+
+                items(savedSignals, key = { it.id }) { signal ->
+                    SavedSignalCard(
+                        signal = signal,
+                        onDelete = { deleteTarget = signal }
                     )
                 }
+
                 item {
                     Card {
                         Column(
-                            Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                            Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Text("RF learning mode", style = MaterialTheme.typography.titleMedium)
+                            Text("Developer test", style = MaterialTheme.typography.titleSmall)
                             Text(
-                                if (learningActive) "Learning mode is active" else "Learning mode is inactive",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = if (learningActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(learningMessage, style = MaterialTheme.typography.bodySmall)
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Button(
-                                    enabled = !learningBusy && !learningActive && wifiApActive,
-                                    onClick = {
-                                        scope.launch {
-                                            learningBusy = true
-                                            val result = setEsp32LearningMode(true)
-                                            learningActive = result.first
-                                            learningMessage = result.second
-                                            learningBusy = false
-                                        }
-                                    }
-                                ) {
-                                    Text(if (learningBusy && !learningActive) "Please wait..." else "Start learning")
-                                }
-                                FilledTonalButton(
-                                    enabled = !learningBusy && learningActive && wifiApActive,
-                                    onClick = {
-                                        scope.launch {
-                                            learningBusy = true
-                                            val result = setEsp32LearningMode(false)
-                                            learningActive = result.first
-                                            learningMessage = result.second
-                                            learningBusy = false
-                                        }
-                                    }
-                                ) {
-                                    Text("Stop")
-                                }
-                            }
-                            Text(
-                                "Physical control: hold the ESP32 button for 3 seconds. RF capture is not available yet; the receiver/transmitter modules have not been integrated.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                    Spacer(Modifier.height(20.dp))
-                }
-                item {
-                    Card {
-                        Column(
-                            Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Text("Signal data from ESP32", style = MaterialTheme.typography.titleMedium)
-                            Text(
-                                signalMessage,
+                                "Temporary simulated data for checking ESP32-to-app transfer. It is not a real RF capture.",
                                 style = MaterialTheme.typography.bodySmall
                             )
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Button(
-                                    enabled = wifiApActive && !signalBusy,
-                                    onClick = {
-                                        scope.launch {
-                                            signalBusy = true
-                                            val result = generateAndReadTestSignal()
-                                            latestSignal = result.first
+                            TextButton(
+                                enabled = wifiApActive && !testBusy,
+                                onClick = {
+                                    scope.launch {
+                                        testBusy = true
+                                        val result = generateTestSignal()
+                                        if (!result.first.isNullOrBlank()) {
                                             signalMessage = result.second
-                                            signalBusy = false
-                                        }
-                                    }
-                                ) {
-                                    Text(if (signalBusy) "Sending..." else "Generate test data")
-                                }
-                                FilledTonalButton(
-                                    enabled = wifiApActive && !signalBusy,
-                                    onClick = {
-                                        scope.launch {
-                                            signalBusy = true
-                                            val result = readLatestSignal()
-                                            latestSignal = result.first
+                                        } else {
                                             signalMessage = result.second
-                                            signalBusy = false
                                         }
+                                        testBusy = false
                                     }
-                                ) {
-                                    Text("Refresh signal")
                                 }
+                            ) {
+                                Text(if (testBusy) "Generating..." else "Generate test signal")
                             }
-                            latestSignal?.let { signal ->
-                                Text("Name: " + signal.name, style = MaterialTheme.typography.bodyMedium)
-                                Text("Source: " + signal.source, style = MaterialTheme.typography.bodySmall)
-                                Text("Protocol: " + signal.protocol, style = MaterialTheme.typography.bodySmall)
-                                Text("Frequency: " + (signal.frequencyHz?.toString() ?: "Not provided"), style = MaterialTheme.typography.bodySmall)
-                                Text("Bit length: " + signal.bitLength, style = MaterialTheme.typography.bodySmall)
-                                Text("Value: " + signal.value, style = MaterialTheme.typography.bodyMedium)
-                                Text("Raw timings (µs): " + signal.rawTimingsUs, style = MaterialTheme.typography.bodySmall)
-                                Text("ID: " + signal.id, style = MaterialTheme.typography.labelSmall)
-                            }
-                            Text(
-                                "The generated sample is simulated test data, not a real 433 MHz capture. Later the same API will carry data decoded by the RF receiver.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
                         }
                     }
-                    Spacer(Modifier.height(20.dp))
+                    Spacer(Modifier.height(24.dp))
                 }
             }
         }
     }
 
-    if (showEditor) {
-        DeviceEditorDialog(
-            initial = editorTarget,
-            onDismiss = { showEditor = false },
-            onSave = { name, room, signals ->
-                val existing = editorTarget
-                if (existing == null) {
-                    val nextId = (devices.maxOfOrNull { it.id } ?: 0L) + 1L
-                    devices.add(RemoteDevice(nextId, name, room, signals))
-                } else {
-                    val index = devices.indexOfFirst { it.id == existing.id }
-                    if (index >= 0) {
-                        devices[index] = existing.copy(name = name, room = room, signals = signals)
-                    }
-                }
-                persist()
-                showEditor = false
-            }
-        )
-    }
-
-    deleteTarget?.let { device ->
+    deleteTarget?.let { target ->
         AlertDialog(
             onDismissRequest = { deleteTarget = null },
-            title = { Text("Delete device?") },
-            text = { Text("Remove " + device.name + " and its saved signal names?") },
+            title = { Text("Delete saved signal?") },
+            text = {
+                Text("Delete " + target.name + " from the ESP32 signal library?")
+            },
             confirmButton = {
-                TextButton(onClick = {
-                    devices.removeAll { it.id == device.id }
-                    persist()
-                    deleteTarget = null
-                }) { Text("Delete") }
+                TextButton(
+                    onClick = {
+                        scope.launch {
+                            val result = deleteSignalFromEsp32(target.id)
+                            libraryMessage = result.second
+                            if (result.first) {
+                                savedSignals = savedSignals.filterNot { it.id == target.id }
+                            }
+                            deleteTarget = null
+                        }
+                    }
+                ) { Text("Delete") }
             },
             dismissButton = {
                 TextButton(onClick = { deleteTarget = null }) { Text("Cancel") }
@@ -487,187 +507,83 @@ private fun SmartRemoteDashboard() {
 }
 
 @Composable
-private fun DeviceEditorDialog(
-    initial: RemoteDevice?,
-    onDismiss: () -> Unit,
-    onSave: (String, String, List<String>) -> Unit
-) {
-    var name by remember(initial) { mutableStateOf(initial?.name.orEmpty()) }
-    var room by remember(initial) { mutableStateOf(initial?.room.orEmpty()) }
-    var signalsText by remember(initial) {
-        mutableStateOf(initial?.signals?.joinToString(", ").orEmpty())
+private fun SignalTechnicalDetails(signal: SignalRecord) {
+    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Text("Source: " + signal.source, style = MaterialTheme.typography.bodySmall)
+        Text("Protocol: " + signal.protocol, style = MaterialTheme.typography.bodySmall)
+        Text(
+            "Frequency: " + (signal.frequencyHz?.toString()?.plus(" Hz") ?: "Not supplied"),
+            style = MaterialTheme.typography.bodySmall
+        )
+        Text("Bit length: " + signal.bitLength, style = MaterialTheme.typography.bodySmall)
+        Text("Decoded value: " + signal.value, style = MaterialTheme.typography.bodyMedium)
+        Text(
+            "Raw timings (µs): " + signal.rawTimingsUs.joinToString(", "),
+            style = MaterialTheme.typography.bodySmall
+        )
     }
-    val valid = name.isNotBlank() && room.isNotBlank()
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(if (initial == null) "Add device" else "Edit device") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = { Text("Device name") },
-                    singleLine = true
-                )
-                OutlinedTextField(
-                    value = room,
-                    onValueChange = { room = it },
-                    label = { Text("Room") },
-                    singleLine = true
-                )
-                OutlinedTextField(
-                    value = signalsText,
-                    onValueChange = { signalsText = it },
-                    label = { Text("Signal names") },
-                    placeholder = { Text("Power, Speed 1, Speed 2, Light") },
-                    supportingText = { Text("Separate names with commas. These are labels, not captured RF codes.") }
-                )
-            }
-        },
-        confirmButton = {
-            TextButton(
-                enabled = valid,
-                onClick = {
-                    val signals = signalsText.split(",").map { it.trim() }.filter { it.isNotEmpty() }.distinct()
-                    onSave(name.trim(), room.trim(), signals)
-                }
-            ) { Text("Save") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
-    )
 }
 
 @Composable
-private fun DeviceCard(
-    device: RemoteDevice,
-    onEdit: () -> Unit,
+private fun SavedSignalCard(
+    signal: SignalRecord,
     onDelete: () -> Unit
 ) {
     Card {
-        Column(Modifier.padding(14.dp)) {
+        Column(
+            Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(Modifier.weight(1f)) {
-                    Text(device.name, style = MaterialTheme.typography.titleMedium)
-                    Text(device.room, style = MaterialTheme.typography.bodySmall)
-                }
-                IconButton(onClick = onEdit) {
-                    Icon(Icons.Default.Edit, contentDescription = "Edit device")
+                    Text(signal.name, style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        signal.deviceName + " • " + signal.room,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
                 IconButton(onClick = onDelete) {
-                    Icon(Icons.Default.Delete, contentDescription = "Delete device")
-                }
-            }
-            Spacer(Modifier.height(6.dp))
-            Text("RF signal names", style = MaterialTheme.typography.labelMedium)
-            if (device.signals.isEmpty()) {
-                Text(
-                    "No signal names added",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            } else {
-                device.signals.forEach { signal ->
-                    Text("• " + signal, style = MaterialTheme.typography.bodyMedium)
+                    Icon(Icons.Default.Delete, contentDescription = "Delete saved signal")
                 }
             }
             Text(
-                "Not learned / not transmitted",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.tertiary
+                "Protocol: " + signal.protocol + "   Value: " + signal.value,
+                style = MaterialTheme.typography.bodySmall
             )
+            Text("Source: " + signal.source, style = MaterialTheme.typography.labelSmall)
         }
     }
 }
 
 @Composable
-private fun GpioPinoutScreen(modifier: Modifier = Modifier) {
+private fun GpioReferenceScreen(modifier: Modifier = Modifier) {
     LazyColumn(
-        modifier = modifier.padding(horizontal = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        modifier = modifier.padding(horizontal = 18.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         item {
             Spacer(Modifier.height(4.dp))
-            Card(
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.primaryContainer
-                )
-            ) {
-                Column(Modifier.padding(16.dp)) {
-                    Text("ESP32 DevKit reference", style = MaterialTheme.typography.titleLarge)
-                    Text(
-                        "Illustrative pin map for a classic ESP32-WROOM DevKit. Confirm the labels on your exact board before wiring.",
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                }
-            }
-        }
-        item {
-            Card {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Board layout (reference)", style = MaterialTheme.typography.titleMedium)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                            Text("LEFT SIDE", style = MaterialTheme.typography.labelSmall)
-                            listOf("3V3", "EN", "GPIO36*", "GPIO39*", "GPIO34*", "GPIO35*", "GPIO32", "GPIO33", "GPIO25 • CFG", "GPIO26 • TX", "GPIO27 • RX", "GPIO14", "GPIO12", "GND", "GPIO13").forEach {
-                                PinLabel(it)
-                            }
-                        }
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                            Text("RIGHT SIDE", style = MaterialTheme.typography.labelSmall)
-                            listOf("VIN", "GND", "GPIO23", "GPIO22", "GPIO1", "GPIO3", "GPIO21", "GPIO19", "GPIO18", "GPIO5", "GPIO17", "GPIO16", "GPIO4", "GPIO2 • LED", "GPIO15").forEach {
-                                PinLabel(it)
-                            }
-                        }
-                    }
-                    Text("* Input-only pins", style = MaterialTheme.typography.labelSmall)
-                }
-            }
-        }
-        item {
-            Text("Assigned in this project", style = MaterialTheme.typography.titleMedium)
-            PinInfo("GPIO25", "Configuration button", "INPUT_PULLUP; button connects to GND.")
-            PinInfo("GPIO27", "RF receiver DATA", "Reserved for the receiver data output.")
-            PinInfo("GPIO26", "RF transmitter DATA", "Reserved for the transmitter data input.")
-            PinInfo("GPIO2", "Built-in LED", "Board-dependent; verify your board's LED connection.")
-        }
-        item {
-            Text("Available GPIO candidates", style = MaterialTheme.typography.titleMedium)
+            Text("Classic ESP32-WROOM DevKit reference", style = MaterialTheme.typography.titleLarge)
             Text(
-                "GPIO4, 13, 14, 16, 17, 18, 19, 21, 22, 23, 32 and 33 are candidate general-purpose pins if exposed and not used by another component.",
-                style = MaterialTheme.typography.bodyMedium
+                "Check your exact board's pin labels before wiring. This is a reference, not an automatic hardware detector.",
+                style = MaterialTheme.typography.bodySmall
             )
         }
+        item { PinInfo("GPIO25", "Configuration button", "INPUT_PULLUP; button connects to GND.") }
+        item { PinInfo("GPIO27", "RF receiver DATA", "Planned receiver data input. Use level shifting if the module output is 5V.") }
+        item { PinInfo("GPIO26", "RF transmitter DATA", "Planned transmitter data output.") }
+        item { PinInfo("GPIO2", "Built-in LED", "Board-dependent; confirm the LED pin and polarity.") }
         item {
-            Text("Restrictions and cautions", style = MaterialTheme.typography.titleMedium)
-            PinInfo("GPIO34, 35, 36, 39", "Input only", "These pins cannot be used as digital outputs and have no internal pull-up/pull-down.")
-            PinInfo("GPIO6–11", "Avoid", "Normally connected to the module's SPI flash.")
-            PinInfo("GPIO0, 2, 5, 12, 15", "Strapping pins", "Their levels during boot matter. Avoid assigning them casually; GPIO2 is shown for the board LED only.")
             Text(
-                "This is a reference, not an automatic hardware detector. The app does not read actual pin availability from the ESP32 yet.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error
+                "GPIO34, 35, 36 and 39 are input-only. Avoid GPIO6–11 because they are normally used by flash. GPIO0, 2, 5, 12 and 15 are boot-strapping pins and need care.",
+                style = MaterialTheme.typography.bodySmall
             )
-            Spacer(Modifier.height(20.dp))
         }
-    }
-}
-
-@Composable
-private fun PinLabel(label: String) {
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceVariant,
-        shape = MaterialTheme.shapes.small
-    ) {
-        Text(
-            label,
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 5.dp),
-            style = MaterialTheme.typography.labelSmall
-        )
+        item { Spacer(Modifier.height(20.dp)) }
     }
 }
 
@@ -681,21 +597,31 @@ private fun PinInfo(pin: String, role: String, detail: String) {
     }
 }
 
-private fun performEsp32Request(path: String, method: String = "GET"): Pair<Int, String> {
+private fun performEsp32Request(
+    path: String,
+    method: String = "GET",
+    body: String? = null
+): Pair<Int, String> {
     var connection: HttpURLConnection? = null
     try {
         connection = (URL("http://192.168.4.1" + path).openConnection() as HttpURLConnection).apply {
             requestMethod = method
             connectTimeout = 4000
             readTimeout = 4000
-            if (method == "POST") {
+            if (body != null) {
                 doOutput = true
+                setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            }
+        }
+        if (body != null) {
+            connection.outputStream.use { output ->
+                output.write(body.toByteArray(Charsets.UTF_8))
             }
         }
         val responseCode = connection.responseCode
         val stream = if (responseCode in 200..299) connection.inputStream else connection.errorStream
-        val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
-        return responseCode to body
+        val responseBody = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+        return responseCode to responseBody
     } finally {
         connection?.disconnect()
     }
@@ -703,127 +629,177 @@ private fun performEsp32Request(path: String, method: String = "GET"): Pair<Int,
 
 private suspend fun checkEsp32Status(): Esp32Status = withContext(Dispatchers.IO) {
     try {
-        val (responseCode, body) = performEsp32Request("/api/status")
-        if (responseCode != HttpURLConnection.HTTP_OK) {
+        val (code, body) = performEsp32Request("/api/status")
+        if (code !in 200..299) {
             return@withContext Esp32Status(
                 "Connection failed",
-                "ESP32 returned HTTP " + responseCode + ".",
+                "ESP32 returned HTTP " + code + ".",
                 false,
                 false,
-                false
+                false,
+                0
             )
         }
         val json = JSONObject(body)
         val active = json.optBoolean("wifiApActive", json.optBoolean("setupApActive", false))
-        val led = json.optBoolean("ledOn", active)
-        val learning = json.optBoolean("learningActive", false)
-        val version = json.optString("firmwareVersion", "unknown")
         Esp32Status(
             if (active) "ESP32 connected" else "ESP32 reachable",
-            if (active) "Firmware " + version + " is responding at 192.168.4.1."
-            else "The setup Wi-Fi access point is OFF. Hold the ESP32 button for 3 seconds to turn it on.",
+            if (active) "Firmware " + json.optString("firmwareVersion", "unknown") + " is responding."
+            else "Wi-Fi is OFF. Hold the ESP32 button for 3 seconds to turn it on.",
             active,
-            led,
-            learning
+            json.optBoolean("ledOn", active),
+            json.optBoolean("learningActive", false),
+            json.optInt("savedSignalCount", 0)
         )
     } catch (error: Exception) {
         Esp32Status(
             "Not connected",
-            error.message ?: "Could not reach the ESP32. Join SmartRF-Setup and try again.",
+            error.message ?: "Could not reach 192.168.4.1. Join SmartRF-Setup and try again.",
             false,
             false,
-            false
+            false,
+            0
         )
     }
 }
 
-private suspend fun stopEsp32Wifi(): Pair<Boolean, String> = withContext(Dispatchers.IO) {
-    try {
-        val (responseCode, body) = performEsp32Request("/api/wifi/stop", "POST")
-        val message = JSONObject(body).optString(
-            "message",
-            "ESP32 returned HTTP " + responseCode + "."
-        )
-        (responseCode in 200..299) to message
-    } catch (error: Exception) {
-        false to (error.message ?: "Could not request Wi-Fi shutdown.")
-    }
-}
+private fun parseSignalRecord(
+    json: JSONObject,
+    requireAvailable: Boolean
+): SignalRecord? {
+    if (requireAvailable && !json.optBoolean("available", false)) return null
 
-private suspend fun setEsp32LearningMode(start: Boolean): Pair<Boolean, String> = withContext(Dispatchers.IO) {
-    try {
-        val endpoint = if (start) "/api/learning/start" else "/api/learning/stop"
-        val (responseCode, body) = performEsp32Request(endpoint, "POST")
-        val json = JSONObject(body)
-        val active = json.optBoolean("learningActive", false)
-        val message = json.optString("message", "ESP32 returned HTTP " + responseCode + ".")
-        if (responseCode in 200..299) {
-            active to message
-        } else {
-            active to ("Request failed: " + message)
-        }
-    } catch (error: Exception) {
-        false to (error.message ?: "Could not send the learning-mode request. Check the ESP32 Wi-Fi connection.")
-    }
-}
-
-private fun parseSignalPreview(body: String): SignalPreview? {
-    val json = JSONObject(body)
-    if (!json.optBoolean("available", false)) return null
+    val id = json.optString("id", "")
+    if (id.isBlank()) return null
 
     val timings = json.optJSONArray("rawTimingsUs") ?: JSONArray()
-    val timingValues = List(timings.length()) { index -> timings.optLong(index).toString() }
+    val timingValues = List(timings.length()) { index -> timings.optLong(index) }
     val frequency = if (json.isNull("frequencyHz")) null else json.optLong("frequencyHz")
 
-    return SignalPreview(
-        id = json.optString("id", "unknown"),
+    return SignalRecord(
+        id = id,
+        captureId = json.optString("captureId", id),
         name = json.optString("name", "Unnamed signal"),
+        deviceName = json.optString("deviceName", ""),
+        room = json.optString("room", ""),
         source = json.optString("source", "unknown"),
         protocol = json.optString("protocol", "unknown"),
         frequencyHz = frequency,
         bitLength = json.optInt("bitLength", 0),
         value = json.optString("value", "Not provided"),
-        rawTimingsUs = timingValues.joinToString(", ")
+        rawTimingsUs = timingValues,
+        capturedAtMs = json.optLong("capturedAtMs", 0L)
     )
 }
 
-private suspend fun readLatestSignal(): Pair<SignalPreview?, String> = withContext(Dispatchers.IO) {
+private suspend fun fetchLatestSignal(): Pair<SignalRecord?, String> = withContext(Dispatchers.IO) {
     try {
-        val (responseCode, body) = performEsp32Request("/api/signal/latest")
-        if (responseCode !in 200..299) {
-            return@withContext null to "Signal request failed with HTTP " + responseCode + "."
+        val (code, body) = performEsp32Request("/api/signal/latest")
+        if (code !in 200..299) {
+            return@withContext null to "Signal request failed with HTTP " + code + "."
         }
-        val signal = parseSignalPreview(body)
-        if (signal == null) {
-            null to JSONObject(body).optString("message", "No signal data is available yet.")
-        } else {
-            signal to "Received signal data from the ESP32."
-        }
+        val json = JSONObject(body)
+        val signal = parseSignalRecord(json, true)
+        if (signal == null) null to "Waiting for a signal from the ESP32."
+        else signal to "Signal data received."
     } catch (error: Exception) {
-        null to (error.message ?: "Could not read signal data from the ESP32.")
+        null to (error.message ?: "Could not read signal data.")
     }
 }
 
-private suspend fun generateAndReadTestSignal(): Pair<SignalPreview?, String> = withContext(Dispatchers.IO) {
+private suspend fun fetchSavedSignals(): Pair<List<SignalRecord>?, String> = withContext(Dispatchers.IO) {
     try {
-        val (postCode, postBody) = performEsp32Request("/api/test/signal", "POST")
-        if (postCode !in 200..299) {
-            return@withContext null to JSONObject(postBody).optString(
-                "message",
-                "ESP32 test request failed with HTTP " + postCode + "."
-            )
+        val (code, body) = performEsp32Request("/api/signals")
+        if (code !in 200..299) {
+            return@withContext null to "Could not load the ESP32 library. HTTP " + code + "."
         }
-        val (getCode, getBody) = performEsp32Request("/api/signal/latest")
-        if (getCode !in 200..299) {
-            return@withContext null to "Test data was created, but reading it failed with HTTP " + getCode + "."
+        val array = JSONObject(body).optJSONArray("signals") ?: JSONArray()
+        val records = mutableListOf<SignalRecord>()
+        for (index in 0 until array.length()) {
+            val record = parseSignalRecord(array.getJSONObject(index), false)
+            if (record != null) records.add(record)
         }
-        val signal = parseSignalPreview(getBody)
-        if (signal == null) {
-            null to "ESP32 did not return a signal sample."
-        } else {
-            signal to "ESP32 returned its simulated test signal successfully."
-        }
+        records.reverse()
+        records to "Loaded " + records.size + " saved signal(s) from ESP32 flash."
     } catch (error: Exception) {
-        null to (error.message ?: "Could not complete the ESP32 signal test.")
+        null to (error.message ?: "Could not load saved signals.")
+    }
+}
+
+private suspend fun setLearningMode(start: Boolean): Pair<Boolean, String> = withContext(Dispatchers.IO) {
+    try {
+        val endpoint = if (start) "/api/learning/start" else "/api/learning/stop"
+        val (code, body) = performEsp32Request(endpoint, "POST", "{}")
+        val json = JSONObject(body)
+        val active = json.optBoolean("learningActive", false)
+        val message = json.optString("message", "ESP32 returned HTTP " + code + ".")
+        if (code in 200..299) active to message else active to ("Request failed: " + message)
+    } catch (error: Exception) {
+        false to (error.message ?: "Could not change learning mode.")
+    }
+}
+
+private suspend fun stopEsp32Wifi(): Pair<Boolean, String> = withContext(Dispatchers.IO) {
+    try {
+        val (code, body) = performEsp32Request("/api/wifi/stop", "POST", "{}")
+        val message = JSONObject(body).optString("message", "ESP32 returned HTTP " + code + ".")
+        (code in 200..299) to message
+    } catch (error: Exception) {
+        false to (error.message ?: "Could not request Wi-Fi shutdown.")
+    }
+}
+
+private suspend fun saveSignalToEsp32(
+    captured: SignalRecord,
+    name: String,
+    device: String,
+    room: String
+): Pair<Boolean, String> = withContext(Dispatchers.IO) {
+    try {
+        val recordId = "s" + (System.currentTimeMillis() % 10000000000L).toString()
+        val timings = JSONArray()
+        captured.rawTimingsUs.forEach { timings.put(it) }
+
+        val payload = JSONObject()
+            .put("id", recordId)
+            .put("captureId", captured.id)
+            .put("name", name)
+            .put("deviceName", device)
+            .put("room", room)
+            .put("source", captured.source)
+            .put("protocol", captured.protocol)
+            .put("frequencyHz", captured.frequencyHz ?: JSONObject.NULL)
+            .put("bitLength", captured.bitLength)
+            .put("value", captured.value)
+            .put("rawTimingsUs", timings)
+            .put("capturedAtMs", captured.capturedAtMs)
+            .toString()
+
+        val (code, body) = performEsp32Request("/api/signals", "POST", payload)
+        val message = JSONObject(body).optString("message", "ESP32 returned HTTP " + code + ".")
+        (code in 200..299) to message
+    } catch (error: Exception) {
+        false to (error.message ?: "Could not save this signal to the ESP32.")
+    }
+}
+
+private suspend fun deleteSignalFromEsp32(id: String): Pair<Boolean, String> = withContext(Dispatchers.IO) {
+    try {
+        val (code, body) = performEsp32Request("/api/signals?id=" + id, "DELETE")
+        val message = JSONObject(body).optString("message", "ESP32 returned HTTP " + code + ".")
+        (code in 200..299) to message
+    } catch (error: Exception) {
+        false to (error.message ?: "Could not delete this signal.")
+    }
+}
+
+private suspend fun generateTestSignal(): Pair<String?, String> = withContext(Dispatchers.IO) {
+    try {
+        val (code, body) = performEsp32Request("/api/test/signal", "POST", "{}")
+        val message = JSONObject(body).optString("message", "ESP32 returned HTTP " + code + ".")
+        if (code in 200..299) null to (message + " The app will pick it up automatically.")
+        else null to message
+    } catch (error: Exception) {
+        null to (error.message ?: "Could not generate test data.")
     }
 }
