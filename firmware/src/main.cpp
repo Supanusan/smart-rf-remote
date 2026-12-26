@@ -66,25 +66,6 @@ void startSetupAccessPoint() {
   setupApActive = true;
   digitalWrite(BUILTIN_LED_PIN, HIGH);
 
-  server.on("/api/status", HTTP_GET, sendStatus);
-  server.on("/api/learning/start", HTTP_POST, []() {
-    if (!setupApActive) {
-      sendLearningResponse(503, "Setup Wi-Fi is not active.");
-      return;
-    }
-    learningActive = true;
-    Serial.println("[Learning] Started. Waiting for RF receiver hardware.");
-    sendLearningResponse(200, "Learning mode started; RF hardware is not connected yet.");
-  });
-  server.on("/api/learning/stop", HTTP_POST, []() {
-    learningActive = false;
-    Serial.println("[Learning] Stopped.");
-    sendLearningResponse(200, "Learning mode stopped.");
-  });
-  server.onNotFound([]() {
-    server.send(404, "application/json",
-                "{\"error\":\"not_found\",\"message\":\"Endpoint not found\"}");
-  });
   server.begin();
 
   Serial.println("[WiFi] Setup access point started.");
@@ -157,6 +138,27 @@ void setup() {
   pinMode(CONFIG_BUTTON_PIN, INPUT_PULLUP);
   pinMode(BUILTIN_LED_PIN, OUTPUT);
   digitalWrite(BUILTIN_LED_PIN, LOW);
+
+  // Register routes once; the server is stopped and restarted with the AP.
+  server.on("/api/status", HTTP_GET, sendStatus);
+  server.on("/api/learning/start", HTTP_POST, []() {
+    if (!setupApActive) {
+      sendLearningResponse(503, "Setup Wi-Fi is not active.");
+      return;
+    }
+    learningActive = true;
+    Serial.println("[Learning] Started. Waiting for RF receiver hardware.");
+    sendLearningResponse(200, "Learning mode started; RF hardware is not connected yet.");
+  });
+  server.on("/api/learning/stop", HTTP_POST, []() {
+    learningActive = false;
+    Serial.println("[Learning] Stopped.");
+    sendLearningResponse(200, "Learning mode stopped.");
+  });
+  server.onNotFound([]() {
+    server.send(404, "application/json",
+                "{\"error\":\"not_found\",\"message\":\"Endpoint not found\"}");
+  });
 
   Serial.println();
   Serial.println("Smart RF Remote firmware v0.2.0");
