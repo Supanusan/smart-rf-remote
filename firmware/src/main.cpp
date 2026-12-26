@@ -2,6 +2,7 @@
 #include <WiFi.h>
 #include <WebServer.h>
 #include <Preferences.h>
+#include <stdlib.h>
 
 #include "config.h"
 
@@ -19,6 +20,7 @@ bool longPressHandled = false;
 uint32_t lastDebounceAt = 0;
 uint32_t buttonPressedAt = 0;
 String latestSignalJson;
+String serialInputLine;
 
 const char *currentMode() {
   if (!setupApActive) return "normal";
@@ -27,6 +29,27 @@ const char *currentMode() {
 
 void setWifiLed(bool wifiEnabled) {
   digitalWrite(BUILTIN_LED_PIN, wifiEnabled ? HIGH : LOW);
+}
+
+String jsonEscape(const String &input) {
+  String escaped;
+  escaped.reserve(input.length() + 8);
+  for (size_t i = 0; i < input.length(); i++) {
+    const char ch = input[i];
+    if (ch == '"' || ch == '\\') {
+      escaped += '\\';
+      escaped += ch;
+    } else if (ch == '\n') {
+      escaped += "\\n";
+    } else if (ch == '\r') {
+      escaped += "\\r";
+    } else if (ch == '\t') {
+      escaped += "\\t";
+    } else {
+      escaped += ch;
+    }
+  }
+  return escaped;
 }
 
 String extractJsonString(const String &json, const char *field) {
@@ -42,6 +65,14 @@ String extractJsonString(const String &json, const char *field) {
   const int end = json.indexOf('"', index + 1);
   if (end < 0) return "";
   return json.substring(index + 1, end);
+}
+
+bool isUnsignedNumber(const String &value) {
+  if (value.length() == 0) return false;
+  for (size_t i = 0; i < value.length(); i++) {
+    if (value[i] < '0' || value[i] > '9') return false;
+  }
+  return true;
 }
 
 bool isValidSignalId(const String &id) {
@@ -82,10 +113,145 @@ bool containsSignalId(const String &ids, const String &id) {
   return false;
 }
 
+void publishSerialSignal(const String &line) {
+  // Format: SIGNAL|RemoteName|Protocol|DecodedValue|BitLength|FrequencyHz|RawTimingsUs
+  String fields[7];
+  int start = 0;
+
+  for (int fieldIndex = 0; fieldIndex < 6; fieldIndex++) {
+    const int separator = line.indexOf('|', start);
+    if (separator < 0) {
+      Serial.println("[Serial] Invalid format. Type HELP for the expected format.");
+      return;
+    }
+    fields[fieldIndex] = line.substring(start, separator);
+    start = separator + 1;
+  }
+  fields[6] = line.substring(start);
+
+  for (int i = 0; i < 7; i++) fields[i].trim();
+
+  if (fields[0] != "SIGNAL" || fields[1].length() == 0 ||
+      fields[2].length() == 0 || fields[3].length() == 0 ||
+      !isUnsignedNumber(fields[4]) || !isUnsignedNumber(fields[5]) ||
+      fields[6].length() == 0) {
+    Serial.println("[Serial] Missing or invalid fields. Type HELP for the expected format.");
+    return;
+  }
+
+  const long bitLength = fields[4].toInt();
+  if (bitLength > 128) {
+    Serial.println("[Serial] Bit length must be between 0 and 128.");
+    return;
+  }
+
+  const unsigned long frequencyHz = strtoul(fields[5].c_str(), nullptr, 10);
+
+  String rawTimingsJson = "[";
+  int timingStart = 0;
+  int timingCount = 0;
+  while (timingStart < fields[6].length()) {
+    int timingEnd = fields[6].indexOf(',', timingStart);
+    if (timingEnd < 0) timingEnd = fields[6].length();
+
+    String timing = fields[6].substring(timingStart, timingEnd);
+    timing.trim();
+    if (!isUnsignedNumber(timing) || timing.toInt() <= 0) {
+      Serial.println("[Serial] Raw timings must be comma-separated positive integers.");
+      return;
+    }
+
+    if (timingCount > 0) rawTimingsJson += ",";
+    rawTimingsJson += timing;
+    timingCount++;
+    if (timingCount > 200) {
+      Serial.println("[Serial] Too many raw timing values (maximum 200).");
+      return;
+    }
+    timingStart = timingEnd + 1;
+  }
+  rawTimingsJson += "]";
+
+  if (timingCount == 0) {
+    Serial.println("[Serial] At least one raw timing value is required.");
+    return;
+  }
+
+  const uint32_t capturedAt = millis();
+  const String captureId = String("serial-") + String(capturedAt);
+
+  latestSignalJson = "{";
+  latestSignalJson += "\"available\":true,";
+  latestSignalJson += "\"id\":\"" + captureId + "\",";
+  latestSignalJson += "\"captureId\":\"" + captureId + "\",";
+  latestSignalJson += "\"name\":\"Unlabelled capture\",";
+  latestSignalJson += "\"remoteName\":\"" + jsonEscape(fields[1]) + "\",";
+  latestSignalJson += "\"source\":\"serial_injected\",";
+  latestSignalJson += "\"protocol\":\"" + jsonEscape(fields[2]) + "\",";
+  latestSignalJson += "\"frequencyHz\":";
+  if (frequencyHz == 0) {
+    latestSignalJson += "null,";
+  } else {
+    latestSignalJson += String(frequencyHz) + ",";
+  }
+  latestSignalJson += "\"bitLength\":" + String(bitLength) + ",";
+  latestSignalJson += "\"value\":\"" + jsonEscape(fields[3]) + "\",";
+  latestSignalJson += "\"rawTimingsUs\":" + rawTimingsJson + ",";
+  latestSignalJson += "\"capturedAtMs\":" + String(capturedAt);
+  latestSignalJson += "}";
+
+  hasLatestSignal = true;
+  Serial.println("[Serial] Signal accepted and made available to the Android app.");
+  Serial.print("[Serial] Remote name: ");
+  Serial.println(fields[1]);
+  Serial.print("[Serial] Decoded value: ");
+  Serial.println(fields[3]);
+}
+
+void processSerialLine(String line) {
+  line.trim();
+  if (line.length() == 0) return;
+
+  if (line == "HELP" || line == "help") {
+    Serial.println("Send one line using this format:");
+    Serial.println("SIGNAL|Remote Name|Protocol|DecodedValue|BitLength|FrequencyHz|RawTimingsUs");
+    Serial.println("Example:");
+    Serial.println("SIGNAL|Generic 433MHz Remote|EV1527|0xA1B2C3|24|433920000|450,1350,450,450,450,1350");
+    Serial.println("Use 0 for FrequencyHz if unknown. Raw timings must be comma-separated.");
+    Serial.println("This is serial-injected test data, not a physical RF receiver capture.");
+    return;
+  }
+
+  if (line.startsWith("SIGNAL|")) {
+    publishSerialSignal(line);
+    return;
+  }
+
+  Serial.println("[Serial] Unknown command. Type HELP.");
+}
+
+void updateSerialInput() {
+  while (Serial.available() > 0) {
+    const char ch = static_cast<char>(Serial.read());
+
+    if (ch == '\r') continue;
+
+    if (ch == '\n') {
+      processSerialLine(serialInputLine);
+      serialInputLine = "";
+    } else if (serialInputLine.length() < 1400) {
+      serialInputLine += ch;
+    } else {
+      serialInputLine = "";
+      Serial.println("[Serial] Input line too long; discarded.");
+    }
+  }
+}
+
 void sendStatus() {
   String json = "{";
   json += "\"device\":\"Smart RF Remote\",";
-  json += "\"firmwareVersion\":\"0.4.0\",";
+  json += "\"firmwareVersion\":\"0.5.0\",";
   json += "\"mode\":\"";
   json += currentMode();
   json += "\",";
@@ -116,7 +282,7 @@ void sendLatestSignal() {
     server.send(200, "application/json", latestSignalJson);
   } else {
     server.send(200, "application/json",
-                "{\"available\":false,\"message\":\"No newly captured signal is available.\"}");
+                "{\"available\":false,\"message\":\"No newly received signal is available.\"}");
   }
 }
 
@@ -154,12 +320,15 @@ void saveSignalRecord() {
   const String id = extractJsonString(body, "id");
   const String captureId = extractJsonString(body, "captureId");
   const String name = extractJsonString(body, "name");
-  const String deviceName = extractJsonString(body, "deviceName");
+  String remoteName = extractJsonString(body, "remoteName");
+  if (remoteName.length() == 0) {
+    remoteName = extractJsonString(body, "deviceName"); // Backward compatibility.
+  }
 
   if (!isValidSignalId(id) || captureId.length() == 0 ||
-      name.length() == 0 || deviceName.length() == 0) {
+      name.length() == 0 || remoteName.length() == 0) {
     server.send(400, "application/json",
-                "{\"success\":false,\"message\":\"Signal id, captureId, name and deviceName are required.\"}");
+                "{\"success\":false,\"message\":\"Signal id, captureId, name and remoteName are required.\"}");
     return;
   }
 
@@ -323,7 +492,7 @@ void setup() {
     }
     learningActive = true;
     Serial.println("[Learning] Started from Android app.");
-    sendLearningResponse(200, "Learning mode started; waiting for RF hardware.");
+    sendLearningResponse(200, "Learning mode started; awaiting signal data.");
   });
   server.on("/api/learning/stop", HTTP_POST, []() {
     learningActive = false;
@@ -358,8 +527,9 @@ void setup() {
   Serial.println("Hold the configuration button for 3 seconds to toggle Wi-Fi access point.");
   Serial.println("Built-in LED is ON only while the setup Wi-Fi access point is active.");
   Serial.println("Saved signal records are stored persistently in ESP32 NVS flash.");
-  Serial.println("Send serial signal data from the PC. Type HELP for the input format.");
-  Serial.println("Serial-injected data is for testing; RF receiver capture is not integrated yet.");
+  Serial.println("Connect PC Serial Monitor at 115200 baud; line ending = Newline.");
+  Serial.println("Type HELP for the serial signal input format.");
+  Serial.println("Serial input injects test data; actual RF receiver capture is not integrated yet.");
 }
 
 void loop() {
