@@ -9,7 +9,7 @@ Native Android application built with Kotlin and Jetpack Compose. The app is pri
 3. Press a button on a compatible existing RF remote.
 4. The ESP32 receiver will capture/decode the signal when RF hardware support is integrated.
 5. The app receives the signal data from the ESP32 and displays the technical details.
-6. The user enters only the signal label, device name and room/location.
+6. The received signal appears first as a preview only. The user must explicitly tap **Add New** to open the save form. The form asks only for the signal label and room/location. The remote name is prefilled from the signal metadata; if the ESP32 does not provide one, the app uses the generic value Remote.
 7. The app sends the full record—including the received RF data and user labels—back to the ESP32.
 8. The ESP32 stores the record in non-volatile flash storage. The app retrieves the library from the ESP32 and can delete saved records.
 
@@ -31,7 +31,9 @@ There is no manual entry of hexadecimal RF values or raw timings in the main wor
 - Connection status, Wi-Fi AP state and built-in LED state.
 - Start/stop learning controls.
 - Automatic polling for a newly available signal payload while connected.
-- A signal review form where the user supplies a signal name, device name and room.
+- A received-signal preview that does not open the save form automatically.
+- An explicit **Add New** button to open the save form.
+- A save form with only signal name and room/location fields; remote name is prefilled from incoming metadata (or defaults to Remote).
 - Save the complete received signal record to ESP32.
 - Retrieve and display the saved ESP32 signal library.
 - Delete a saved signal from ESP32 flash.
@@ -67,7 +69,7 @@ The actual RF receiver modules have not yet been integrated, so the current firm
 4. Open the app and tap Refresh status.
 5. Tap Generate test signal in the developer test section, or enter the character t in the ESP32 Serial Monitor at 115200 baud.
 6. The sample signal should appear in the Signal received section.
-7. Enter a signal name, device name and room, then tap Save signal to ESP32.
+7. Wait for the received-signal preview. Tap **Add New** to open the form. Enter a signal name and room/location only; the remote name is prefilled as Remote for the test sample. Tap **Save signal to ESP32**.
 8. Confirm the record appears in the ESP32 Signal Library.
 9. Restart the ESP32, reconnect the phone and refresh the library. The saved record should still be present.
 10. Delete the test record from the app and confirm it disappears from the library.
