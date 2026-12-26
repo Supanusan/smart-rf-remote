@@ -16,12 +16,15 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -46,7 +49,6 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -113,6 +115,11 @@ private fun SmartRemoteDashboard() {
     var latestSignal by remember { mutableStateOf<SignalRecord?>(null) }
     var retrievingSignal by remember { mutableStateOf(false) }
     var showAddSignalForm by remember { mutableStateOf(false) }
+    var showAddSignalPage by remember { mutableStateOf(false) }
+    var manualEntryMode by remember { mutableStateOf(false) }
+    var manualRemoteName by remember { mutableStateOf("") }
+    var manualDecodedValue by remember { mutableStateOf("") }
+    var manualProtocol by remember { mutableStateOf("Unknown") }
     var signalName by remember { mutableStateOf("") }
     var roomName by remember { mutableStateOf("") }
     var savingSignal by remember { mutableStateOf(false) }
@@ -138,6 +145,24 @@ private fun SmartRemoteDashboard() {
     }
 
     Scaffold(
+        floatingActionButton = {
+            if (!showingGpio) {
+                FloatingActionButton(
+                    onClick = {
+                        latestSignal = null
+                        manualEntryMode = true
+                        manualRemoteName = ""
+                        manualDecodedValue = ""
+                        manualProtocol = "Unknown"
+                        signalName = ""
+                        roomName = ""
+                        showAddSignalPage = true
+                    }
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = "Add signal manually")
+                }
+            }
+        },
         topBar = {
             TopAppBar(
                 title = {
@@ -163,6 +188,60 @@ private fun SmartRemoteDashboard() {
     ) { padding ->
         if (showingGpio) {
             GpioReferenceScreen(Modifier.fillMaxSize().padding(padding))
+        } else if (showAddSignalPage) {
+            AddSignalPage(
+                modifier = Modifier.fillMaxSize().padding(padding).padding(horizontal = 18.dp),
+                manualEntry = manualEntryMode,
+                capturedSignal = latestSignal,
+                remoteName = manualRemoteName,
+                onRemoteNameChange = { manualRemoteName = it },
+                decodedValue = manualDecodedValue,
+                onDecodedValueChange = { manualDecodedValue = it },
+                protocol = manualProtocol,
+                onProtocolChange = { manualProtocol = it },
+                signalName = signalName,
+                onSignalNameChange = { signalName = it },
+                roomName = roomName,
+                onRoomNameChange = { roomName = it },
+                saving = savingSignal,
+                onBack = { showAddSignalPage = false },
+                onSave = {
+                    val captured = if (manualEntryMode) {
+                        SignalRecord(
+                            id = "manual-" + System.currentTimeMillis(),
+                            captureId = "manual-" + System.currentTimeMillis(),
+                            name = signalName.trim(),
+                            deviceName = manualRemoteName.ifBlank { "Remote" },
+                            room = roomName.trim(),
+                            source = "manual",
+                            protocol = manualProtocol.ifBlank { "Unknown" },
+                            frequencyHz = null,
+                            bitLength = 0,
+                            value = manualDecodedValue.trim(),
+                            rawTimingsUs = emptyList(),
+                            capturedAtMs = System.currentTimeMillis()
+                        )
+                    } else latestSignal
+                    if (captured != null) {
+                        scope.launch {
+                            savingSignal = true
+                            val result = saveSignalToEsp32(captured, signalName.trim(), roomName.trim())
+                            signalMessage = result.second
+                            if (result.first) {
+                                latestSignal = null
+                                showAddSignalPage = false
+                                manualEntryMode = false
+                                val refreshed = fetchSavedSignals()
+                                if (refreshed.first != null) {
+                                    savedSignals = refreshed.first!!
+                                    libraryMessage = refreshed.second
+                                }
+                            }
+                            savingSignal = false
+                        }
+                    }
+                }
+            )
         } else {
             LazyColumn(
                 modifier = Modifier
@@ -321,9 +400,10 @@ private fun SmartRemoteDashboard() {
                                         val result = fetchLatestSignal()
                                         if (result.first != null) {
                                             latestSignal = result.first
+                                            manualEntryMode = false
                                             signalName = ""
                                             roomName = ""
-                                            showAddSignalForm = false
+                                            showAddSignalPage = true
                                         }
                                         signalMessage = result.second
                                         retrievingSignal = false
@@ -331,18 +411,7 @@ private fun SmartRemoteDashboard() {
                                 },
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                Text(if (retrievingSignal) "Getting data..." else "Get Data")
-                            }
-                            FilledTonalButton(
-                                enabled = latestSignal != null && !showAddSignalForm && !savingSignal,
-                                onClick = {
-                                    signalName = ""
-                                    roomName = ""
-                                    showAddSignalForm = true
-                                },
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text("Add New")
+                                Text(if (retrievingSignal) "Retrieving..." else "Retrieve Signal")
                             }
                             Text(signalMessage, style = MaterialTheme.typography.bodySmall)
                         }
@@ -389,90 +458,6 @@ private fun SmartRemoteDashboard() {
                         }
                     }
 
-                    if (showAddSignalForm) {
-                        item {
-                            Card {
-                                Column(
-                                    Modifier.padding(16.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Text("3. ADD SIGNAL DETAILS", style = MaterialTheme.typography.titleMedium)
-                                    Text(
-                                        "Remote name and decoded value are received from the ESP32 and cannot be edited. Enter only the signal name and room or location.",
-                                        style = MaterialTheme.typography.bodySmall
-                                    )
-                                    OutlinedTextField(
-                                        value = latestSignal!!.deviceName,
-                                        onValueChange = {},
-                                        label = { Text("Remote name") },
-                                        readOnly = true,
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
-                                    OutlinedTextField(
-                                        value = latestSignal!!.value,
-                                        onValueChange = {},
-                                        label = { Text("Decoded value") },
-                                        readOnly = true,
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
-                                    OutlinedTextField(
-                                        value = signalName,
-                                        onValueChange = { signalName = it },
-                                        label = { Text("Signal name") },
-                                        placeholder = { Text("Power, Speed 1, Light...") },
-                                        singleLine = true,
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
-                                    OutlinedTextField(
-                                        value = roomName,
-                                        onValueChange = { roomName = it },
-                                        label = { Text("Room / location") },
-                                        placeholder = { Text("Bedroom") },
-                                        singleLine = true,
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
-                                    Button(
-                                        enabled = !savingSignal &&
-                                            signalName.isNotBlank() &&
-                                            roomName.isNotBlank(),
-                                        onClick = {
-                                            val captured = latestSignal
-                                            if (captured != null) {
-                                                scope.launch {
-                                                    savingSignal = true
-                                                    val result = saveSignalToEsp32(
-                                                        captured,
-                                                        signalName.trim(),
-                                                        roomName.trim()
-                                                    )
-                                                    signalMessage = result.second
-                                                    if (result.first) {
-                                                        latestSignal = null
-                                                        showAddSignalForm = false
-                                                        val refreshed = fetchSavedSignals()
-                                                        if (refreshed.first != null) {
-                                                            savedSignals = refreshed.first!!
-                                                            libraryMessage = refreshed.second
-                                                        }
-                                                    }
-                                                    savingSignal = false
-                                                }
-                                            }
-                                        },
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Text(if (savingSignal) "Saving to ESP32..." else "Save signal to ESP32")
-                                    }
-                                    TextButton(
-                                        enabled = !savingSignal,
-                                        onClick = { showAddSignalForm = false }
-                                    ) {
-                                        Text("Cancel")
-                                    }
-                                }
-                            }
-                        }
-                    }
                 }
 
                 item {
@@ -557,6 +542,131 @@ private fun SmartRemoteDashboard() {
                 TextButton(onClick = { deleteTarget = null }) { Text("Cancel") }
             }
         )
+    }
+}
+
+@Composable
+private fun AddSignalPage(
+    modifier: Modifier,
+    manualEntry: Boolean,
+    capturedSignal: SignalRecord?,
+    remoteName: String,
+    onRemoteNameChange: (String) -> Unit,
+    decodedValue: String,
+    onDecodedValueChange: (String) -> Unit,
+    protocol: String,
+    onProtocolChange: (String) -> Unit,
+    signalName: String,
+    onSignalNameChange: (String) -> Unit,
+    roomName: String,
+    onRoomNameChange: (String) -> Unit,
+    saving: Boolean,
+    onBack: () -> Unit,
+    onSave: () -> Unit
+) {
+    LazyColumn(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onBack) {
+                    Icon(Icons.Default.ArrowBack, contentDescription = "Back")
+                }
+                Text(
+                    if (manualEntry) "Add signal manually" else "Save retrieved signal",
+                    style = MaterialTheme.typography.titleLarge
+                )
+            }
+        }
+        item {
+            Card {
+                Column(
+                    Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        if (manualEntry) "ENTER SIGNAL DATA" else "SIGNAL RECEIVED FROM ESP32",
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                    if (manualEntry) {
+                        OutlinedTextField(
+                            value = remoteName,
+                            onValueChange = onRemoteNameChange,
+                            label = { Text("Remote name") },
+                            placeholder = { Text("e.g. Living room remote") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = decodedValue,
+                            onValueChange = onDecodedValueChange,
+                            label = { Text("Decoded signal value") },
+                            placeholder = { Text("e.g. 0xA1B2C3") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = protocol,
+                            onValueChange = onProtocolChange,
+                            label = { Text("Protocol") },
+                            placeholder = { Text("e.g. EV1527") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    } else if (capturedSignal != null) {
+                        OutlinedTextField(
+                            value = capturedSignal.deviceName,
+                            onValueChange = {},
+                            label = { Text("Remote name") },
+                            readOnly = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = capturedSignal.value,
+                            onValueChange = {},
+                            label = { Text("Decoded value") },
+                            readOnly = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = capturedSignal.protocol,
+                            onValueChange = {},
+                            label = { Text("Protocol") },
+                            readOnly = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    OutlinedTextField(
+                        value = signalName,
+                        onValueChange = onSignalNameChange,
+                        label = { Text("Signal name") },
+                        placeholder = { Text("Power, Speed 1, Light...") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = roomName,
+                        onValueChange = onRoomNameChange,
+                        label = { Text("Room / location") },
+                        placeholder = { Text("Bedroom") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Button(
+                        enabled = !saving &&
+                            signalName.isNotBlank() &&
+                            roomName.isNotBlank() &&
+                            (manualEntry || capturedSignal != null) &&
+                            (!manualEntry || decodedValue.isNotBlank()),
+                        onClick = onSave,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(if (saving) "Saving to ESP32..." else "Save signal to ESP32")
+                    }
+                }
+            }
+        }
     }
 }
 
