@@ -130,6 +130,9 @@ private fun SmartRemoteDashboard() {
     var deviceStatus by remember { mutableStateOf("Not checked") }
     var deviceDetail by remember { mutableStateOf("Connect to SmartRF-Setup to check your ESP32.") }
     var checking by remember { mutableStateOf(false) }
+    var learningActive by remember { mutableStateOf(false) }
+    var learningBusy by remember { mutableStateOf(false) }
+    var learningMessage by remember { mutableStateOf("Connect to the ESP32 to start learning mode.") }
     var editorTarget by remember { mutableStateOf<RemoteDevice?>(null) }
     var showEditor by remember { mutableStateOf(false) }
     var deleteTarget by remember { mutableStateOf<RemoteDevice?>(null) }
@@ -189,6 +192,7 @@ private fun SmartRemoteDashboard() {
                                         val result = checkEsp32Status()
                                         deviceStatus = result.first
                                         deviceDetail = result.second
+                                        learningActive = result.third
                                         checking = false
                                     }
                                 }
@@ -243,12 +247,51 @@ private fun SmartRemoteDashboard() {
                 }
                 item {
                     Card {
-                        Column(Modifier.padding(16.dp)) {
-                            Text("RF learning status", style = MaterialTheme.typography.titleMedium)
-                            Spacer(Modifier.height(4.dp))
+                        Column(
+                            Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text("RF learning mode", style = MaterialTheme.typography.titleMedium)
                             Text(
-                                "Signal names are saved as configuration notes only. Capturing real RF codes and transmitting them are not implemented until the receiver/transmitter hardware is connected and tested.",
-                                style = MaterialTheme.typography.bodySmall
+                                if (learningActive) "Learning mode is active" else "Learning mode is inactive",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = if (learningActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(learningMessage, style = MaterialTheme.typography.bodySmall)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(
+                                    enabled = !learningBusy && !learningActive,
+                                    onClick = {
+                                        scope.launch {
+                                            learningBusy = true
+                                            val result = setEsp32LearningMode(true)
+                                            learningActive = result.first
+                                            learningMessage = result.second
+                                            learningBusy = false
+                                        }
+                                    }
+                                ) {
+                                    Text(if (learningBusy && !learningActive) "Please wait..." else "Start learning")
+                                }
+                                FilledTonalButton(
+                                    enabled = !learningBusy && learningActive,
+                                    onClick = {
+                                        scope.launch {
+                                            learningBusy = true
+                                            val result = setEsp32LearningMode(false)
+                                            learningActive = result.first
+                                            learningMessage = result.second
+                                            learningBusy = false
+                                        }
+                                    }
+                                ) {
+                                    Text("Stop")
+                                }
+                            }
+                            Text(
+                                "Physical control: hold the ESP32 button for 3 seconds. RF capture is not available yet; the receiver/transmitter modules have not been integrated.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
@@ -493,7 +536,7 @@ private fun PinInfo(pin: String, role: String, detail: String) {
     }
 }
 
-private suspend fun checkEsp32Status(): Pair<String, String> = withContext(Dispatchers.IO) {
+private suspend fun checkEsp32Status(): Triple<String, String, Boolean> = withContext(Dispatchers.IO) {
     var connection: HttpURLConnection? = null
     try {
         connection = (URL("http://192.168.4.1/api/status").openConnection() as HttpURLConnection).apply {
@@ -502,19 +545,49 @@ private suspend fun checkEsp32Status(): Pair<String, String> = withContext(Dispa
             readTimeout = 4000
         }
         if (connection.responseCode != HttpURLConnection.HTTP_OK) {
-            return@withContext "Connection failed" to "ESP32 returned HTTP " + connection.responseCode + "."
+            return@withContext Triple("Connection failed", "ESP32 returned HTTP " + connection.responseCode + ".", false)
         }
         val body = connection.inputStream.bufferedReader().use { it.readText() }
         val json = JSONObject(body)
         val active = json.optBoolean("setupApActive", false)
+        val learning = json.optBoolean("learningActive", false)
         val version = json.optString("firmwareVersion", "unknown")
         if (active) {
-            "ESP32 connected" to "Firmware " + version + " is responding at 192.168.4.1."
+            Triple("ESP32 connected", "Firmware " + version + " is responding at 192.168.4.1.", learning)
         } else {
-            "ESP32 reachable" to "The setup access point is not reported as active."
+            Triple("ESP32 reachable", "The setup access point is not reported as active.", learning)
         }
     } catch (error: Exception) {
-        "Not connected" to (error.message ?: "Could not reach the ESP32. Join SmartRF-Setup and try again.")
+        Triple("Not connected", error.message ?: "Could not reach the ESP32. Join SmartRF-Setup and try again.", false)
+    } finally {
+        connection?.disconnect()
+    }
+}
+
+
+private suspend fun setEsp32LearningMode(start: Boolean): Pair<Boolean, String> = withContext(Dispatchers.IO) {
+    var connection: HttpURLConnection? = null
+    try {
+        val endpoint = if (start) "/api/learning/start" else "/api/learning/stop"
+        connection = (URL("http://192.168.4.1" + endpoint).openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 4000
+            readTimeout = 4000
+            doOutput = true
+        }
+        val responseCode = connection.responseCode
+        val stream = if (responseCode in 200..299) connection.inputStream else connection.errorStream
+        val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+        val json = JSONObject(body)
+        val active = json.optBoolean("learningActive", false)
+        val message = json.optString("message", "ESP32 returned HTTP " + responseCode + ".")
+        if (responseCode in 200..299) {
+            active to message
+        } else {
+            active to ("Request failed: " + message)
+        }
+    } catch (error: Exception) {
+        false to (error.message ?: "Could not send the learning-mode request. Check the ESP32 Wi-Fi connection.")
     } finally {
         connection?.disconnect()
     }
