@@ -57,6 +57,7 @@ private data class Esp32Status(
     val wifiApActive: Boolean,
     val ledOn: Boolean,
     val learningActive: Boolean,
+    val rfHardwareReady: Boolean,
     val savedSignalCount: Int
 )
 
@@ -102,6 +103,7 @@ private fun SmartRemoteDashboard() {
     var wifiBusy by remember { mutableStateOf(false) }
 
     var learningActive by remember { mutableStateOf(false) }
+    var rfHardwareReady by remember { mutableStateOf(false) }
     var learningBusy by remember { mutableStateOf(false) }
     var learningMessage by remember { mutableStateOf("Start learning to receive a signal from the ESP32.") }
 
@@ -222,6 +224,7 @@ private fun SmartRemoteDashboard() {
                                             wifiApActive = result.wifiApActive
                                             ledOn = result.ledOn
                                             learningActive = result.learningActive
+                                            rfHardwareReady = result.rfHardwareReady
                                             checking = false
                                         }
                                     }
@@ -250,6 +253,12 @@ private fun SmartRemoteDashboard() {
                                     Text(if (wifiBusy) "Turning off..." else "Turn Wi-Fi OFF")
                                 }
                             }
+                            Text(
+                                if (rfHardwareReady) "RF receiver hardware is reported ready."
+                                else "RF receiver hardware is not integrated yet. Real remotes cannot be captured in this firmware build; use Developer test to verify the app workflow.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (rfHardwareReady) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+                            )
                             Text(
                                 "Turn Wi-Fi ON using the ESP32 button: hold it for 3 seconds. The built-in LED should turn ON with the access point.",
                                 style = MaterialTheme.typography.bodySmall,
@@ -459,11 +468,7 @@ private fun SmartRemoteDashboard() {
                                     scope.launch {
                                         testBusy = true
                                         val result = generateTestSignal()
-                                        if (!result.first.isNullOrBlank()) {
-                                            signalMessage = result.second
-                                        } else {
-                                            signalMessage = result.second
-                                        }
+                                        signalMessage = result.second
                                         testBusy = false
                                     }
                                 }
@@ -637,6 +642,7 @@ private suspend fun checkEsp32Status(): Esp32Status = withContext(Dispatchers.IO
                 false,
                 false,
                 false,
+                false,
                 0
             )
         }
@@ -649,12 +655,14 @@ private suspend fun checkEsp32Status(): Esp32Status = withContext(Dispatchers.IO
             active,
             json.optBoolean("ledOn", active),
             json.optBoolean("learningActive", false),
+            json.optBoolean("rfHardwareReady", false),
             json.optInt("savedSignalCount", 0)
         )
     } catch (error: Exception) {
         Esp32Status(
             "Not connected",
             error.message ?: "Could not reach 192.168.4.1. Join SmartRF-Setup and try again.",
+            false,
             false,
             false,
             false,
