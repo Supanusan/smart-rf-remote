@@ -390,12 +390,12 @@ private fun SmartRemoteDashboard() {
                         ) {
                             Text("2. RETRIEVE SIGNAL", style = MaterialTheme.typography.titleMedium)
                             Text(
-                                "Signal retrieval is manual. Capture a signal using your RF remote, then press Get Data.",
+                                "Retrieval is available only while learning mode is active. Start learning, capture a signal, then retrieve it. Stop learning to disable retrieval.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             Button(
-                                enabled = wifiApActive && !retrievingSignal,
+                                enabled = wifiApActive && learningActive && !learningBusy && !retrievingSignal,
                                 onClick = {
                                     scope.launch {
                                         retrievingSignal = true
