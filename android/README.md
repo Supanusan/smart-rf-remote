@@ -61,7 +61,7 @@ The signal library is owned by the ESP32. Android refreshes it from the ESP32; t
 
 ## Test the current software workflow
 
-The actual RF receiver modules have not yet been integrated, so the current firmware does not capture a physical remote. Use the simulated test data to verify the rest of the workflow:
+The actual RF receiver modules have not yet been integrated, so the current firmware does not capture a physical remote. Use the PC Serial Monitor input described below to verify the rest of the software workflow:
 
 1. Flash firmware 0.5.0 to the ESP32.
 2. Hold the physical button for 3 seconds. The access point should start and the built-in LED should turn ON.
@@ -122,7 +122,7 @@ When connecting a receiver whose DATA output is 5V, do not connect it directly t
 
 Real capture support still needs to be implemented against the purchased receiver hardware and an RF decoding strategy. Common fixed-code 433 MHz ASK/OOK remotes may be supported by suitable libraries, but compatibility is not universal. Rolling-code systems generally cannot be copied by simple fixed-code replay.
 
-The current rfHardwareReady status is false. The signal transfer, labeling, storage and library API can be tested using simulated data, but real RF capture/transmission is not yet implemented.
+The current rfHardwareReady status is false. The signal transfer, labeling, storage and library API can be tested using serial-injected data, but real RF capture/transmission is not yet implemented.
 
 ## Requirements
 
