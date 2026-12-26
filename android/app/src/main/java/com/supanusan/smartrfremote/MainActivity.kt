@@ -269,24 +269,6 @@ private fun SmartRemoteDashboard() {
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                            Spacer(Modifier.height(10.dp))
-                            Button(
-                                enabled = !checking,
-                                onClick = {
-                                    scope.launch {
-                                        checking = true
-                                        val result = checkEsp32Status()
-                                        deviceStatus = result.connection
-                                        deviceDetail = result.detail
-                                        wifiApActive = result.wifiApActive
-                                        ledOn = result.ledOn
-                                        learningActive = result.learningActive
-                                        checking = false
-                                    }
-                                }
-                            ) {
-                                Text(if (checking) "Checking..." else "Check ESP32 connection")
-                            }
                         }
                     }
                 }
