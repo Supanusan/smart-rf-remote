@@ -135,7 +135,10 @@ private fun SmartRemoteDashboard() {
 
             while (true) {
                 val incoming = fetchLatestSignal().first
-                if (incoming != null && !savedCaptureIds.contains(incoming.id)) {
+                if (incoming != null &&
+                    !savedCaptureIds.contains(incoming.id) &&
+                    !showAddSignalForm
+                ) {
                     if (latestSignal?.id != incoming.id) {
                         latestSignal = incoming
                         signalName = ""
