@@ -310,7 +310,7 @@ void transmitSignal() {
 void sendStatus() {
   String json = "{";
   json += "\"device\":\"Smart RF Remote\",";
-  json += "\"firmwareVersion\":\"0.5.0\",";
+  json += "\"firmwareVersion\":\"0.6.0\",";
   json += "\"mode\":\"";
   json += currentMode();
   json += "\",";
