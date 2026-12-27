@@ -25,6 +25,22 @@ uint32_t buttonPressedAt = 0;
 String latestSignalJson;
 String serialInputLine;
 uint32_t lastRfCaptureAt = 0;
+uint32_t latestSignalCapturedAt = 0;
+const uint32_t LATEST_SIGNAL_TTL_MS = 30000;
+
+void clearTemporarySignal() {
+  hasLatestSignal = false;
+  latestSignalJson = "";
+  latestSignalCapturedAt = 0;
+}
+
+void expireTemporarySignal() {
+  if (hasLatestSignal && latestSignalCapturedAt != 0 &&
+      (uint32_t)(millis() - latestSignalCapturedAt) >= LATEST_SIGNAL_TTL_MS) {
+    clearTemporarySignal();
+    Serial.println("[RF] Temporary capture expired after 30 seconds.");
+  }
+}
 
 const char *currentMode() {
   if (!setupApActive) return "normal";
@@ -232,7 +248,8 @@ void publishSerialSignal(const String &line) {
   latestSignalJson += "}";
 
   hasLatestSignal = true;
-  Serial.println("[Serial] Signal accepted and made available to the Android app.");
+  latestSignalCapturedAt = capturedAt;
+  Serial.println("[Serial] Signal accepted and made available to the Android app for 30 seconds.");
   Serial.print("[Serial] Remote name: ");
   Serial.println(fields[1]);
   Serial.print("[Serial] Decoded value: ");
@@ -280,6 +297,7 @@ void updateSerialInput() {
 }
 
 void captureRfSignal() {
+  expireTemporarySignal();
   if (!learningActive || hasLatestSignal || !rfReceiver.available()) return;
   const unsigned long value = rfReceiver.getReceivedValue();
   const unsigned int bits = rfReceiver.getReceivedBitlength();
@@ -306,7 +324,8 @@ void captureRfSignal() {
   latestSignalJson += "\"rawTimingsUs\":[],";
   latestSignalJson += "\"capturedAtMs\":" + String(now) + "}";
   hasLatestSignal = true;
-  Serial.println("[RF] Physical signal captured.");
+  latestSignalCapturedAt = now;
+  Serial.println("[RF] Physical signal captured; available for 30 seconds.");
   Serial.printf("[RF] Value=%lu Bits=%u Protocol=%u Pulse=%u us\n", value, bits, protocol, pulse);
 }
 
@@ -336,6 +355,7 @@ void transmitSignal() {
 }
 
 void sendStatus() {
+  expireTemporarySignal();
   String json = "{";
   json += "\"device\":\"Smart RF Remote\",";
   json += "\"firmwareVersion\":\"0.6.0\",";
@@ -365,9 +385,10 @@ void sendStatus() {
 }
 
 void sendLatestSignal() {
+  expireTemporarySignal();
   if (hasLatestSignal) {
     server.send(200, "application/json", latestSignalJson);
-    hasLatestSignal = false;
+    clearTemporarySignal();
   } else {
     server.send(200, "application/json",
                 "{\"available\":false,\"message\":\"No newly received signal is available.\"}");
@@ -529,8 +550,10 @@ void toggleWifiAccessPointFromButton() {
 
   startSetupAccessPoint();
   if (setupApActive) {
+    clearTemporarySignal();
+    rfReceiver.resetAvailable();
     learningActive = true;
-    Serial.println("[Learning] Started from physical button.");
+    Serial.println("[Learning] Started from physical button; old temporary capture cleared.");
   }
 }
 
@@ -582,8 +605,10 @@ void setup() {
       sendLearningResponse(503, "Setup Wi-Fi is not active.");
       return;
     }
+    clearTemporarySignal();
+    rfReceiver.resetAvailable();
     learningActive = true;
-    Serial.println("[Learning] Started from Android app.");
+    Serial.println("[Learning] Started from Android app; old temporary capture cleared.");
     sendLearningResponse(200, "Learning mode started; awaiting signal data.");
   });
   server.on("/api/learning/stop", HTTP_POST, []() {
