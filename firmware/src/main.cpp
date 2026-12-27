@@ -71,6 +71,33 @@ String extractJsonString(const String &json, const char *field) {
   return json.substring(index + 1, end);
 }
 
+String extractJsonValue(const String &json, const char *field) {
+  const String key = String("\"") + field + "\"";
+  int index = json.indexOf(key);
+  if (index < 0) return "";
+
+  index = json.indexOf(':', index + key.length());
+  if (index < 0) return "";
+  index++;
+  while (index < json.length() && (json[index] == ' ' || json[index] == '\t' ||
+         json[index] == '\r' || json[index] == '\n')) {
+    index++;
+  }
+  if (index >= json.length()) return "";
+
+  if (json[index] == '"') {
+    const int end = json.indexOf('"', index + 1);
+    if (end < 0) return "";
+    return json.substring(index + 1, end);
+  }
+
+  int end = index;
+  while (end < json.length() && json[end] != ',' && json[end] != '}') end++;
+  String value = json.substring(index, end);
+  value.trim();
+  return value;
+}
+
 bool isUnsignedNumber(const String &value) {
   if (value.length() == 0) return false;
   for (size_t i = 0; i < value.length(); i++) {
@@ -285,10 +312,11 @@ void captureRfSignal() {
 
 void transmitSignal() {
   const String body = server.arg("plain");
-  const String valueText = extractJsonString(body, "value");
-  const String bitsText = extractJsonString(body, "bitLength");
-  const String protocolText = extractJsonString(body, "protocol");
-  const String pulseText = extractJsonString(body, "pulseLengthUs");
+  // Accept standard JSON numbers and quoted numeric strings from older app builds.
+  const String valueText = extractJsonValue(body, "value");
+  const String bitsText = extractJsonValue(body, "bitLength");
+  const String protocolText = extractJsonValue(body, "protocol");
+  const String pulseText = extractJsonValue(body, "pulseLengthUs");
   if (!isUnsignedNumber(valueText) || !isUnsignedNumber(bitsText) ||
       !isUnsignedNumber(protocolText) || !isUnsignedNumber(pulseText)) {
     server.send(400, "application/json", "{\"success\":false,\"message\":\"Signal parameters must be unsigned integers.\"}");
