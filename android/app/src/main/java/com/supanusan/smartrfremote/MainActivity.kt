@@ -473,6 +473,11 @@ private fun SmartRemoteDashboard() {
                                     enabled = wifiApActive && !learningBusy && !learningActive,
                                     onClick = {
                                         scope.launch {
+                                            // A new learning session must never display an old capture.
+                                            latestSignal = null
+                                            showAddSignalPage = false
+                                            manualEntryMode = false
+                                            signalMessage = "Waiting for a fresh signal. Temporary captures expire after 30 seconds."
                                             learningBusy = true
                                             val result = setLearningMode(true)
                                             learningActive = result.first
