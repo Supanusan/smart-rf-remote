@@ -82,6 +82,7 @@ private data class SignalRecord(
     val frequencyHz: Long?,
     val bitLength: Int,
     val value: String,
+    val pulseLengthUs: Int,
     val rawTimingsUs: List<Long>,
     val capturedAtMs: Long
 )
@@ -329,6 +330,7 @@ private fun SmartRemoteDashboard() {
                                 frequencyHz = null,
                                 bitLength = 0,
                                 value = manualDecodedValue.trim(),
+                                pulseLengthUs = 0,
                                 rawTimingsUs = emptyList(),
                                 capturedAtMs = System.currentTimeMillis()
                             )
@@ -633,7 +635,13 @@ private fun SmartRemoteDashboard() {
                 items(savedSignals, key = { it.id }) { signal ->
                     SavedSignalCard(
                         signal = signal,
-                        onDelete = { deleteTarget = signal }
+                        onDelete = { deleteTarget = signal },
+                        onTransmit = {
+                            scope.launch {
+                                val result = transmitSignalFromEsp32(signal)
+                                libraryMessage = result.second
+                            }
+                        }
                     )
                 }
 
@@ -851,7 +859,8 @@ private fun SignalTechnicalDetails(signal: SignalRecord) {
 @Composable
 private fun SavedSignalCard(
     signal: SignalRecord,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    onTransmit: () -> Unit
 ) {
     Card {
         Column(
@@ -879,6 +888,13 @@ private fun SavedSignalCard(
                 style = MaterialTheme.typography.bodySmall
             )
             Text("Source: " + signal.source, style = MaterialTheme.typography.labelSmall)
+            Button(
+                enabled = signal.bitLength in 1..32 &&
+                    (signal.protocol.toIntOrNull() ?: 0) in 1..12 &&
+                    signal.value.toLongOrNull() != null,
+                onClick = onTransmit,
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("Transmit signal") }
         }
     }
 }
@@ -1019,6 +1035,7 @@ private fun parseSignalRecord(
         frequencyHz = frequency,
         bitLength = json.optInt("bitLength", 0),
         value = json.optString("value", "Not provided"),
+        pulseLengthUs = json.optInt("pulseLengthUs", 350),
         rawTimingsUs = timingValues,
         capturedAtMs = json.optLong("capturedAtMs", 0L)
     )
@@ -1102,6 +1119,7 @@ private suspend fun saveSignalToEsp32(
             .put("frequencyHz", captured.frequencyHz ?: JSONObject.NULL)
             .put("bitLength", captured.bitLength)
             .put("value", captured.value)
+            .put("pulseLengthUs", captured.pulseLengthUs)
             .put("rawTimingsUs", timings)
             .put("capturedAtMs", captured.capturedAtMs)
             .toString()
@@ -1111,6 +1129,22 @@ private suspend fun saveSignalToEsp32(
         (code in 200..299) to message
     } catch (error: Exception) {
         false to (error.message ?: "Could not save this signal to the ESP32.")
+    }
+}
+
+private suspend fun transmitSignalFromEsp32(signal: SignalRecord): Pair<Boolean, String> = withContext(Dispatchers.IO) {
+    try {
+        val payload = JSONObject()
+            .put("value", signal.value)
+            .put("bitLength", signal.bitLength)
+            .put("protocol", signal.protocol.toIntOrNull() ?: 1)
+            .put("pulseLengthUs", signal.pulseLengthUs.takeIf { it > 0 } ?: 350)
+            .toString()
+        val (code, body) = performEsp32Request("/api/signal/transmit", "POST", payload)
+        val message = JSONObject(body).optString("message", "ESP32 returned HTTP " + code + ".")
+        (code in 200..299) to message
+    } catch (error: Exception) {
+        false to (error.message ?: "Could not transmit this signal.")
     }
 }
 
