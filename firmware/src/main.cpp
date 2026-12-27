@@ -2,6 +2,7 @@
 #include <WiFi.h>
 #include <WebServer.h>
 #include <Preferences.h>
+#include <RCSwitch.h>
 #include <stdlib.h>
 
 #include "config.h"
@@ -9,6 +10,8 @@
 namespace {
 WebServer server(80);
 Preferences signalStore;
+RCSwitch rfReceiver;
+RCSwitch rfTransmitter;
 
 bool setupApActive = false;
 bool learningActive = false;
@@ -21,6 +24,7 @@ uint32_t lastDebounceAt = 0;
 uint32_t buttonPressedAt = 0;
 String latestSignalJson;
 String serialInputLine;
+uint32_t lastRfCaptureAt = 0;
 
 const char *currentMode() {
   if (!setupApActive) return "normal";
@@ -248,6 +252,61 @@ void updateSerialInput() {
   }
 }
 
+void captureRfSignal() {
+  if (!learningActive || hasLatestSignal || !rfReceiver.available()) return;
+  const unsigned long value = rfReceiver.getReceivedValue();
+  const unsigned int bits = rfReceiver.getReceivedBitlength();
+  const unsigned int protocol = rfReceiver.getReceivedProtocol();
+  const unsigned int pulse = rfReceiver.getReceivedDelay();
+  rfReceiver.resetAvailable();
+  if (value == 0 || bits < 12 || bits > 32 || protocol == 0 || pulse < 100 || pulse > 1000) return;
+  const uint32_t now = millis();
+  if (now - lastRfCaptureAt < 350) return;
+  lastRfCaptureAt = now;
+  const String captureId = String("rf-") + String(now);
+  latestSignalJson = "{";
+  latestSignalJson += "\"available\":true,";
+  latestSignalJson += "\"id\":\"" + captureId + "\",";
+  latestSignalJson += "\"captureId\":\"" + captureId + "\",";
+  latestSignalJson += "\"name\":\"Unlabelled capture\",";
+  latestSignalJson += "\"remoteName\":\"433 MHz remote\",";
+  latestSignalJson += "\"source\":\"physical_rf\",";
+  latestSignalJson += "\"protocol\":\"" + String(protocol) + "\",";
+  latestSignalJson += "\"frequencyHz\":433920000,";
+  latestSignalJson += "\"bitLength\":" + String(bits) + ",";
+  latestSignalJson += "\"value\":\"" + String(value) + "\",";
+  latestSignalJson += "\"pulseLengthUs\":" + String(pulse) + ",";
+  latestSignalJson += "\"rawTimingsUs\":[],";
+  latestSignalJson += "\"capturedAtMs\":" + String(now) + "}";
+  hasLatestSignal = true;
+  Serial.println("[RF] Physical signal captured.");
+  Serial.printf("[RF] Value=%lu Bits=%u Protocol=%u Pulse=%u us\n", value, bits, protocol, pulse);
+}
+
+void transmitSignal() {
+  const String body = server.arg("plain");
+  const String valueText = extractJsonString(body, "value");
+  const String bitsText = extractJsonString(body, "bitLength");
+  const String protocolText = extractJsonString(body, "protocol");
+  const String pulseText = extractJsonString(body, "pulseLengthUs");
+  if (!isUnsignedNumber(valueText) || !isUnsignedNumber(bitsText) ||
+      !isUnsignedNumber(protocolText) || !isUnsignedNumber(pulseText)) {
+    server.send(400, "application/json", "{\"success\":false,\"message\":\"Signal parameters must be unsigned integers.\"}");
+    return;
+  }
+  const unsigned long value = strtoul(valueText.c_str(), nullptr, 10);
+  const int bits = bitsText.toInt(), protocol = protocolText.toInt(), pulse = pulseText.toInt();
+  if (value == 0 || bits < 1 || bits > 32 || protocol < 1 || protocol > 12 || pulse < 100 || pulse > 1000) {
+    server.send(400, "application/json", "{\"success\":false,\"message\":\"Signal parameters are outside supported limits.\"}");
+    return;
+  }
+  rfTransmitter.setProtocol(protocol, pulse);
+  rfTransmitter.setRepeatTransmit(8);
+  rfTransmitter.send(value, bits);
+  Serial.printf("[RF] TX value=%lu bits=%d protocol=%d pulse=%d us\n", value, bits, protocol, pulse);
+  server.send(200, "application/json", "{\"success\":true,\"message\":\"Transmission command completed; target-device acceptance is not confirmed.\"}");
+}
+
 void sendStatus() {
   String json = "{";
   json += "\"device\":\"Smart RF Remote\",";
@@ -263,7 +322,7 @@ void sendStatus() {
   json += setupApActive ? "true" : "false";
   json += ",\"learningActive\":";
   json += learningActive ? "true" : "false";
-  json += ",\"rfHardwareReady\":false";
+  json += ",\"rfHardwareReady\":true";
   json += ",\"captureStatus\":\"";
   json += hasLatestSignal ? "data_available" :
           (learningActive ? "waiting_for_rf_hardware" : "idle");
@@ -280,6 +339,7 @@ void sendStatus() {
 void sendLatestSignal() {
   if (hasLatestSignal) {
     server.send(200, "application/json", latestSignalJson);
+    hasLatestSignal = false;
   } else {
     server.send(200, "application/json",
                 "{\"available\":false,\"message\":\"No newly received signal is available.\"}");
@@ -483,6 +543,10 @@ void setup() {
   pinMode(BUILTIN_LED_PIN, OUTPUT);
   setWifiLed(false);
   signalStore.begin("rf_signals", false);
+  pinMode(RF_RECEIVER_DATA_PIN, INPUT);
+  rfReceiver.enableReceive(digitalPinToInterrupt(RF_RECEIVER_DATA_PIN));
+  rfTransmitter.enableTransmit(RF_TRANSMITTER_DATA_PIN);
+  rfTransmitter.setRepeatTransmit(8);
 
   server.on("/api/status", HTTP_GET, sendStatus);
   server.on("/api/learning/start", HTTP_POST, []() {
@@ -512,6 +576,7 @@ void setup() {
   });
 
   server.on("/api/signal/latest", HTTP_GET, sendLatestSignal);
+  server.on("/api/signal/transmit", HTTP_POST, transmitSignal);
   server.on("/api/signals", HTTP_GET, sendSavedSignals);
   server.on("/api/signals", HTTP_POST, saveSignalRecord);
   server.on("/api/signals", HTTP_PUT, saveSignalRecord);
@@ -529,7 +594,8 @@ void setup() {
   Serial.println("Saved signal records are stored persistently in ESP32 NVS flash.");
   Serial.println("Connect PC Serial Monitor at 115200 baud; line ending = Newline.");
   Serial.println("Type HELP for the serial signal input format.");
-  Serial.println("Serial input injects test data; actual RF receiver capture is not integrated yet.");
+  Serial.println("Physical RF capture enabled on GPIO27 while learning mode is active.");
+  Serial.println("Decoded-code replay available through POST /api/signal/transmit on GPIO26.");
 }
 
 void loop() {
@@ -544,6 +610,7 @@ void loop() {
   }
 
   updateSerialInput();
+  captureRfSignal();
 
-  delay(5);
+  delay(2);
 }
